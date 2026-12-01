@@ -172,41 +172,49 @@
                 </div>
 
                 <!-- 画像アップロード -->
-                <div class="card">
-                    <h2 class="card-title"><i class="fas fa-images"></i> 画像アップロード</h2>
-                    
+                <div class="card capture-card">
+                    <h2 class="card-title"><i class="fas fa-images" aria-hidden="true"></i> 比較する写真</h2>
+                    <p class="capture-hint">撮影前後でカメラの高さ・距離・向きをそろえてください。側面は前後で同じ側を写し、左右を反転させずに使います。</p>
+
                     <!-- Before画像 -->
                     <div class="upload-section">
-                        <label class="upload-label">Before（施術前）</label>
-                        <div class="upload-area" id="uploadAreaBefore">
-                            <i class="fas fa-cloud-upload-alt"></i>
-                            <p>クリック/タップで画像を選択</p>
-                            <span class="upload-hint">またはカメラで撮影</span>
-                        </div>
-                        <input type="file" id="fileInputBefore" accept="image/*" style="display: none;">
-                        <div class="preview-thumbnail" id="previewBefore"></div>
-                        <button class="btn btn-secondary" id="enableCameraGuideBefore" style="margin-top: 10px;">
-                            <i class="fas fa-camera"></i> カメラガイド付き撮影
+                        <p class="upload-label">Before（施術前）</p>
+                        <button type="button" class="upload-area" id="uploadAreaBefore" aria-label="Before画像を選ぶ">
+                            <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i>
+                            <span class="upload-action-label">画像を選ぶ</span>
                         </button>
+                        <input type="file" id="fileInputBefore" accept="image/*" hidden>
+                        <div class="preview-thumbnail" id="previewBefore"></div>
+                        <div class="capture-actions">
+                            <button type="button" class="btn btn-secondary" id="enableCameraGuideBefore" aria-label="Beforeをカメラで撮る">
+                                <i class="fas fa-camera" aria-hidden="true"></i> カメラで撮る
+                            </button>
+                            <button type="button" class="capture-remove" id="removeImageBefore" aria-label="Before画像を削除" hidden>削除</button>
+                        </div>
                     </div>
 
                     <!-- After画像 -->
                     <div class="upload-section">
-                        <label class="upload-label">After（施術後）</label>
-                        <div class="upload-area" id="uploadAreaAfter">
-                            <i class="fas fa-cloud-upload-alt"></i>
-                            <p>クリック/タップで画像を選択</p>
-                            <span class="upload-hint">またはカメラで撮影</span>
-                        </div>
-                        <input type="file" id="fileInputAfter" accept="image/*" style="display: none;">
-                        <div class="preview-thumbnail" id="previewAfter"></div>
-                        <button class="btn btn-secondary" id="enableCameraGuideAfter" style="margin-top: 10px;">
-                            <i class="fas fa-camera"></i> カメラガイド付き撮影
+                        <p class="upload-label">After（施術後）</p>
+                        <button type="button" class="upload-area" id="uploadAreaAfter" aria-label="After画像を選ぶ">
+                            <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i>
+                            <span class="upload-action-label">画像を選ぶ</span>
                         </button>
+                        <input type="file" id="fileInputAfter" accept="image/*" hidden>
+                        <div class="preview-thumbnail" id="previewAfter"></div>
+                        <div class="capture-actions">
+                            <button type="button" class="btn btn-secondary" id="enableCameraGuideAfter" aria-label="Afterをカメラで撮る">
+                                <i class="fas fa-camera" aria-hidden="true"></i> カメラで撮る
+                            </button>
+                            <button type="button" class="capture-remove" id="removeImageAfter" aria-label="After画像を削除" hidden>削除</button>
+                        </div>
                     </div>
 
-                    <button class="btn btn-primary" id="analyzeBtn" disabled>
-                        <i class="fas fa-robot"></i> 姿勢を分析
+                    <button type="button" class="btn btn-secondary" id="swapPostureImages" disabled>
+                        <i class="fas fa-exchange-alt" aria-hidden="true"></i> BeforeとAfterを入れ替える
+                    </button>
+                    <button type="button" class="btn btn-primary" id="analyzeBtn" disabled>
+                        <i class="fas fa-robot" aria-hidden="true"></i> 姿勢を分析
                     </button>
                 </div>
 

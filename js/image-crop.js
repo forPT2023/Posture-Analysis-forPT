@@ -1,441 +1,263 @@
-/**
- * 画像クロップ機能モジュール（完全独立）
- * 3:4（横:縦）の縦長比率でクロップ
- * v1.0.0 - 2026-03-22
- */
+const CROP_ASPECT_RATIO = 3 / 4;
+const MAX_CROP_DIMENSION = 4096;
+let cropModalState = null;
 
-// クロップモーダルの状態管理
-const cropModalState = {
-    isOpen: false,
-    currentImage: null,
-    currentType: null, // 'before' or 'after'
-    callback: null,
-    cropData: {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0
-    },
-    isDragging: false,
-    dragHandle: null,
-    dragStartX: 0,
-    dragStartY: 0,
-    initialCropData: null
-};
-
-// 定数
-const ASPECT_RATIO = 3 / 4; // 横:縦 = 3:4
-const MIN_CROP_SIZE = 100; // 最小クロップサイズ（ピクセル）
-
-/**
- * クロップモーダルの初期化
- */
 function initImageCropModal() {
-    // モーダルHTMLが存在しない場合は作成
-    if (!document.getElementById('imageCropModal')) {
-        const modalHTML = `
-            <div id="imageCropModal" class="crop-modal">
-                <div class="crop-modal-content">
-                    <div class="crop-modal-header">
-                        <h3>画像のトリミング (3:4)</h3>
-                        <button class="crop-close-btn" onclick="closeCropModal(false)">&times;</button>
-                    </div>
-                    <div class="crop-modal-body">
-                        <div class="crop-canvas-container">
-                            <img id="cropImage" src="" alt="Crop">
-                            <div id="cropArea" class="crop-area">
-                                <div class="crop-handle crop-handle-nw"></div>
-                                <div class="crop-handle crop-handle-ne"></div>
-                                <div class="crop-handle crop-handle-sw"></div>
-                                <div class="crop-handle crop-handle-se"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="crop-modal-footer">
-                        <button class="crop-btn crop-btn-secondary" onclick="closeCropModal(false)">
-                            スキップ（元の画像を使用）
-                        </button>
-                        <button class="crop-btn crop-btn-primary" onclick="applyCrop()">
-                            トリミングを適用
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
-        document.body.insertAdjacentHTML('beforeend', modalHTML);
-    }
+    if (document.getElementById('imageCropModal')) return;
 
-    // イベントリスナー設定
-    setupCropHandles();
-}
+    const modal = document.createElement('dialog');
+    modal.id = 'imageCropModal';
+    modal.className = 'crop-modal';
+    modal.setAttribute('aria-labelledby', 'imageCropTitle');
+    modal.innerHTML = [
+        '<div class="crop-modal-content">',
+        '  <header class="crop-modal-header">',
+        '    <h2 id="imageCropTitle">画像のトリミング (3:4)</h2>',
+        '    <button type="button" class="crop-close-btn" aria-label="キャンセル" autofocus>×</button>',
+        '  </header>',
+        '  <div class="crop-modal-body">',
+        '    <div class="crop-canvas-container">',
+        '      <img id="cropImage" alt="選択した画像">',
+        '      <div id="cropArea" class="crop-area" role="group" aria-label="切り抜き範囲" aria-describedby="cropHelp" tabindex="0" hidden>',
+        '        <span class="crop-handle crop-handle-nw" data-corner="nw"></span>',
+        '        <span class="crop-handle crop-handle-ne" data-corner="ne"></span>',
+        '        <span class="crop-handle crop-handle-sw" data-corner="sw"></span>',
+        '        <span class="crop-handle crop-handle-se" data-corner="se"></span>',
+        '      </div>',
+        '    </div>',
+        '    <p id="cropHelp">枠をドラッグして位置と大きさを調整します。キーボードでは矢印キーで移動、＋・－キーでサイズ変更できます。</p>',
+        '    <p id="cropStatus" role="status" hidden></p>',
+        '  </div>',
+        '  <footer class="crop-modal-footer">',
+        '    <button type="button" class="crop-btn crop-btn-secondary crop-rotate" disabled>右に90°回転</button>',
+        '    <button type="button" class="crop-btn crop-btn-secondary crop-skip" disabled>切り抜きなしで使う</button>',
+        '    <button type="button" class="crop-btn crop-btn-primary crop-apply" disabled>切り抜きを適用</button>',
+        '  </footer>',
+        '</div>'
+    ].join('\n');
+    document.body.appendChild(modal);
 
-/**
- * クロップモーダルを開く
- * @param {string} imageData - 画像のData URL
- * @param {string} type - 'before' or 'after'
- * @param {Function} callback - クロップ完了時のコールバック
- */
-function openCropModal(imageData, type, callback) {
-    console.log('🖼️ クロップモーダルを開く:', type);
-    
-    cropModalState.isOpen = true;
-    cropModalState.currentImage = imageData;
-    cropModalState.currentType = type;
-    cropModalState.callback = callback;
-
-    const modal = document.getElementById('imageCropModal');
-    const cropImage = document.getElementById('cropImage');
-
-    if (!modal || !cropImage) {
-        console.error('❌ クロップモーダル要素が見つかりません');
-        // フォールバック: そのまま画像を返す
-        if (callback) callback(imageData);
-        return;
-    }
-
-    // 画像を設定
-    cropImage.onload = () => {
-        console.log('🖼️ 画像読み込み完了');
-        
-        // モーダルを表示
-        modal.style.display = 'flex';
-        
-        // requestAnimationFrame を使ってレンダリング完了を確実に待つ
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                console.log('🎬 レンダリング完了、クロップエリア初期化開始');
-                initializeCropArea();
-            });
-        });
-    };
-
-    cropImage.onerror = () => {
-        console.error('❌ クロップ画像の読み込みエラー');
-        closeCropModal(false);
-    };
-
-    cropImage.src = imageData;
-}
-
-/**
- * クロップエリアの初期化（3:4比率の最大サイズ）
- */
-function initializeCropArea() {
-    const cropImage = document.getElementById('cropImage');
-    const cropArea = document.getElementById('cropArea');
-
-    if (!cropImage || !cropArea) {
-        console.error('❌ クロップ要素が見つかりません');
-        return;
-    }
-
-    const imgWidth = cropImage.clientWidth;
-    const imgHeight = cropImage.clientHeight;
-
-    console.log('📐 画像サイズ (client):', imgWidth, 'x', imgHeight);
-    console.log('📐 画像サイズ (natural):', cropImage.naturalWidth, 'x', cropImage.naturalHeight);
-
-    // サイズが0の場合は再試行
-    if (imgWidth === 0 || imgHeight === 0) {
-        console.warn('⚠️ 画像サイズが0です。再試行します...');
-        setTimeout(() => {
-            initializeCropArea();
-        }, 100);
-        return;
-    }
-
-    // 3:4比率で画像に収まる最大サイズを計算（画像いっぱいに）
-    let cropWidth, cropHeight;
-
-    if (imgWidth / imgHeight > ASPECT_RATIO) {
-        // 画像が横長 → 高さを基準に最大化
-        cropHeight = imgHeight;
-        cropWidth = cropHeight * ASPECT_RATIO;
-    } else {
-        // 画像が縦長 → 幅を基準に最大化
-        cropWidth = imgWidth;
-        cropHeight = cropWidth / ASPECT_RATIO;
-    }
-
-    // 中央配置
-    const x = (imgWidth - cropWidth) / 2;
-    const y = (imgHeight - cropHeight) / 2;
-
-    cropModalState.cropData = { x, y, width: cropWidth, height: cropHeight };
-
-    // CSSで位置とサイズを設定
-    cropArea.style.left = `${x}px`;
-    cropArea.style.top = `${y}px`;
-    cropArea.style.width = `${cropWidth}px`;
-    cropArea.style.height = `${cropHeight}px`;
-    cropArea.style.display = 'block';
-
-    console.log('✅ クロップエリア初期化:', cropModalState.cropData);
-    console.log('✅ クロップエリアCSS:', {
-        left: cropArea.style.left,
-        top: cropArea.style.top,
-        width: cropArea.style.width,
-        height: cropArea.style.height,
-        display: cropArea.style.display
+    const cropArea = modal.querySelector('#cropArea');
+    modal.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeCropModal();
     });
+    modal.querySelector('.crop-close-btn').addEventListener('click', () => closeCropModal());
+    modal.querySelector('.crop-rotate').addEventListener('click', rotateCropImage);
+    modal.querySelector('.crop-skip').addEventListener('click', () => closeCropModal(cropModalState?.source));
+    modal.querySelector('.crop-apply').addEventListener('click', applyCrop);
+    cropArea.addEventListener('pointerdown', startCropDrag);
+    cropArea.addEventListener('pointermove', moveCropDrag);
+    cropArea.addEventListener('pointerup', endCropDrag);
+    cropArea.addEventListener('pointercancel', endCropDrag);
+    cropArea.addEventListener('lostpointercapture', endCropDrag);
+    cropArea.addEventListener('keydown', handleCropKeys);
 }
 
-/**
- * クロップハンドルのイベント設定
- */
-function setupCropHandles() {
-    const handles = document.querySelectorAll('.crop-handle');
-    const cropArea = document.getElementById('cropArea');
-
-    if (!cropArea) return;
-
-    handles.forEach(handle => {
-        handle.addEventListener('mousedown', startDrag);
-        handle.addEventListener('touchstart', startDrag);
-    });
-
-    // クロップエリア全体のドラッグ（移動）
-    cropArea.addEventListener('mousedown', startDrag);
-    cropArea.addEventListener('touchstart', startDrag);
-
-    document.addEventListener('mousemove', handleDrag);
-    document.addEventListener('touchmove', handleDrag);
-    document.addEventListener('mouseup', endDrag);
-    document.addEventListener('touchend', endDrag);
-}
-
-/**
- * ドラッグ開始
- */
-function startDrag(e) {
-    if (!cropModalState.isOpen) return;
-
-    e.preventDefault();
-    cropModalState.isDragging = true;
-
-    const target = e.target;
-    if (target.classList.contains('crop-handle')) {
-        cropModalState.dragHandle = target.className.split(' ')[1]; // crop-handle-nw など
-    } else if (target.id === 'cropArea') {
-        cropModalState.dragHandle = 'move';
-    } else {
-        return;
-    }
-
-    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
-    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
-
-    cropModalState.dragStartX = clientX;
-    cropModalState.dragStartY = clientY;
-    cropModalState.initialCropData = { ...cropModalState.cropData };
-}
-
-/**
- * ドラッグ中
- */
-function handleDrag(e) {
-    if (!cropModalState.isDragging) return;
-
-    e.preventDefault();
-
-    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
-    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
-
-    const dx = clientX - cropModalState.dragStartX;
-    const dy = clientY - cropModalState.dragStartY;
-
-    const cropImage = document.getElementById('cropImage');
-    const cropArea = document.getElementById('cropArea');
-    if (!cropImage || !cropArea) return;
-
-    const imgWidth = cropImage.clientWidth;
-    const imgHeight = cropImage.clientHeight;
-    const initial = cropModalState.initialCropData;
-
-    let newX = initial.x;
-    let newY = initial.y;
-    let newWidth = initial.width;
-    let newHeight = initial.height;
-
-    // ハンドルの種類に応じて処理
-    if (cropModalState.dragHandle === 'move') {
-        // 移動
-        newX = initial.x + dx;
-        newY = initial.y + dy;
-    } else if (cropModalState.dragHandle.includes('nw')) {
-        // 左上
-        newX = initial.x + dx;
-        newY = initial.y + dy;
-        newWidth = initial.width - dx;
-        newHeight = initial.height - dy;
-    } else if (cropModalState.dragHandle.includes('ne')) {
-        // 右上
-        newY = initial.y + dy;
-        newWidth = initial.width + dx;
-        newHeight = initial.height - dy;
-    } else if (cropModalState.dragHandle.includes('sw')) {
-        // 左下
-        newX = initial.x + dx;
-        newWidth = initial.width - dx;
-        newHeight = initial.height + dy;
-    } else if (cropModalState.dragHandle.includes('se')) {
-        // 右下
-        newWidth = initial.width + dx;
-        newHeight = initial.height + dy;
-    }
-
-    // アスペクト比を維持（リサイズ時のみ）
-    if (cropModalState.dragHandle !== 'move') {
-        // 幅基準で高さを調整
-        newHeight = newWidth / ASPECT_RATIO;
-    }
-
-    // 最小サイズチェック
-    if (newWidth < MIN_CROP_SIZE || newHeight < MIN_CROP_SIZE) {
-        return;
-    }
-
-    // 画像境界チェック
-    if (newX < 0) newX = 0;
-    if (newY < 0) newY = 0;
-    if (newX + newWidth > imgWidth) {
-        if (cropModalState.dragHandle === 'move') {
-            newX = imgWidth - newWidth;
-        } else {
-            newWidth = imgWidth - newX;
-            newHeight = newWidth / ASPECT_RATIO;
-        }
-    }
-    if (newY + newHeight > imgHeight) {
-        if (cropModalState.dragHandle === 'move') {
-            newY = imgHeight - newHeight;
-        } else {
-            newHeight = imgHeight - newY;
-            newWidth = newHeight * ASPECT_RATIO;
-        }
-    }
-
-    // 更新
-    cropModalState.cropData = { x: newX, y: newY, width: newWidth, height: newHeight };
-    cropArea.style.left = `${newX}px`;
-    cropArea.style.top = `${newY}px`;
-    cropArea.style.width = `${newWidth}px`;
-    cropArea.style.height = `${newHeight}px`;
-}
-
-/**
- * ドラッグ終了
- */
-function endDrag() {
-    cropModalState.isDragging = false;
-    cropModalState.dragHandle = null;
-}
-
-/**
- * クロップを適用
- */
-function applyCrop() {
-    console.log('✂️ クロップを適用');
-
-    const cropImage = document.getElementById('cropImage');
-    if (!cropImage || !cropImage.complete) {
-        console.error('❌ 画像がロードされていません');
-        return;
-    }
-
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-
-    // 実際の画像サイズと表示サイズの比率を計算
-    const displayWidth = cropImage.clientWidth;
-    const displayHeight = cropImage.clientHeight;
-    const naturalWidth = cropImage.naturalWidth;
-    const naturalHeight = cropImage.naturalHeight;
-
-    const scaleX = naturalWidth / displayWidth;
-    const scaleY = naturalHeight / displayHeight;
-
-    const crop = cropModalState.cropData;
-
-    // 実際のクロップ座標を計算
-    const actualX = crop.x * scaleX;
-    const actualY = crop.y * scaleY;
-    const actualWidth = crop.width * scaleX;
-    const actualHeight = crop.height * scaleY;
-
-    console.log('📐 クロップ座標 (表示):', crop);
-    console.log('📐 クロップ座標 (実際):', { actualX, actualY, actualWidth, actualHeight });
-
-    // キャンバスサイズ設定
-    canvas.width = actualWidth;
-    canvas.height = actualHeight;
-
-    // 白背景を描画（JPEGの場合の黒背景を防ぐ）
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, actualWidth, actualHeight);
-
-    // クロップして描画
-    ctx.drawImage(
-        cropImage,
-        actualX, actualY, actualWidth, actualHeight, // ソース
-        0, 0, actualWidth, actualHeight // デスティネーション
-    );
-
-    // Data URLとして出力（元の画像形式を維持）
-    // 元画像がPNGならPNG、JPEGならJPEGで出力
-    let outputFormat = 'image/jpeg';
-    let outputQuality = 0.95;
-    
-    // 元画像のData URLから形式を判定
-    if (cropModalState.currentImage.startsWith('data:image/png')) {
-        outputFormat = 'image/png';
-        outputQuality = 1.0; // PNGは品質パラメータ不要だが念のため
-    }
-    
-    const croppedImageData = canvas.toDataURL(outputFormat, outputQuality);
-
-    console.log('✅ クロップ完了');
-
-    // コールバック実行
-    if (cropModalState.callback) {
-        cropModalState.callback(croppedImageData);
-    }
-
-    closeCropModal(true);
-}
-
-/**
- * クロップモーダルを閉じる
- * @param {boolean} applied - クロップが適用されたか
- */
-function closeCropModal(applied) {
-    console.log('🚪 クロップモーダルを閉じる (適用:', applied, ')');
-
-    const modal = document.getElementById('imageCropModal');
-    const cropArea = document.getElementById('cropArea');
-    const cropImage = document.getElementById('cropImage');
-
-    if (modal) modal.style.display = 'none';
-    if (cropArea) cropArea.style.display = 'none';
-    if (cropImage) cropImage.src = '';
-
-    // スキップ時は元の画像をそのまま返す
-    if (!applied && cropModalState.callback) {
-        cropModalState.callback(cropModalState.currentImage);
-    }
-
-    // 状態リセット
-    cropModalState.isOpen = false;
-    cropModalState.currentImage = null;
-    cropModalState.currentType = null;
-    cropModalState.callback = null;
-    cropModalState.isDragging = false;
-    cropModalState.dragHandle = null;
-}
-
-// ページ読み込み時に初期化
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initImageCropModal);
-} else {
+function openCropModal(imageData, type, callback, onError) {
+    closeCropModal();
     initImageCropModal();
+    const modal = document.getElementById('imageCropModal');
+    const image = modal.querySelector('#cropImage');
+    const area = modal.querySelector('#cropArea');
+    const status = modal.querySelector('#cropStatus');
+    const controls = modal.querySelectorAll('.crop-modal-footer button');
+    cropModalState = { modal, image, area, status, controls, callback, onError };
+    modal.querySelector('h2').textContent = (type === 'before' ? 'Before' : 'After') + '画像のトリミング (3:4)';
+    modal.showModal();
+    loadCropSource(imageData);
+}
+
+function loadCropSource(source) {
+    const state = cropModalState;
+    state.source = source;
+    state.crop = null;
+    state.drag = null;
+    state.area.hidden = true;
+    state.controls.forEach(button => { button.disabled = true; });
+    setCropStatus('画像を読み込んでいます。');
+    state.image.onload = () => {
+        if (cropModalState !== state) return;
+        const { naturalWidth, naturalHeight } = state.image;
+        if (!naturalWidth || !naturalHeight) {
+            state.image.onerror();
+            return;
+        }
+        state.crop = getInitialCrop(naturalWidth, naturalHeight);
+        refreshCropArea();
+        state.controls.forEach(button => { button.disabled = false; });
+        setCropStatus('');
+    };
+    state.image.onerror = () => {
+        if (cropModalState !== state) return;
+        closeCropModal();
+        state.onError?.('画像を開けませんでした。JPEGまたはPNGで保存し直してお試しください。');
+    };
+    state.image.src = source;
+}
+
+function getInitialCrop(imageWidth, imageHeight) {
+    const width = Math.min(imageWidth, imageHeight * CROP_ASPECT_RATIO);
+    const height = width / CROP_ASPECT_RATIO;
+    return { x: (imageWidth - width) / 2, y: Math.max(0, (imageHeight - height) / 2), width, height };
+}
+
+function moveCropRect(crop, dx, dy, imageWidth, imageHeight) {
+    return {
+        ...crop,
+        x: clampCrop(crop.x + dx, 0, imageWidth - crop.width),
+        y: clampCrop(crop.y + dy, 0, imageHeight - crop.height)
+    };
+}
+
+function resizeCropRect(crop, corner, dx, dy, imageWidth, imageHeight) {
+    const west = corner.endsWith('w');
+    const north = corner.startsWith('n');
+    const anchorX = west ? crop.x + crop.width : crop.x;
+    const anchorY = north ? crop.y + crop.height : crop.y;
+    const maxWidth = Math.min(west ? anchorX : imageWidth - anchorX,
+        (north ? anchorY : imageHeight - anchorY) * CROP_ASPECT_RATIO);
+    // Project a diagonal drag onto the fixed 3:4 resize direction.
+    const horizontal = west ? -dx : dx;
+    const vertical = north ? -dy : dy;
+    const widthDelta = (horizontal + vertical / CROP_ASPECT_RATIO) / (1 + 1 / CROP_ASPECT_RATIO ** 2);
+    const minWidth = Math.min(maxWidth, Math.max(3, getInitialCrop(imageWidth, imageHeight).width * 0.12));
+    const width = clampCrop(crop.width + widthDelta, minWidth, maxWidth);
+    const height = width / CROP_ASPECT_RATIO;
+    return { x: west ? anchorX - width : anchorX, y: north ? anchorY - height : anchorY, width, height };
+}
+
+function clampCrop(value, min, max) {
+    return Math.max(min, Math.min(value, max));
+}
+
+function refreshCropArea() {
+    const { area, image, crop } = cropModalState;
+    // Natural-image coordinates stay the same when the phone rotates or the viewport resizes.
+    area.style.left = 100 * crop.x / image.naturalWidth + '%';
+    area.style.top = 100 * crop.y / image.naturalHeight + '%';
+    area.style.width = 100 * crop.width / image.naturalWidth + '%';
+    area.style.height = 100 * crop.height / image.naturalHeight + '%';
+    area.hidden = false;
+}
+
+function startCropDrag(event) {
+    if (!cropModalState?.crop || event.button !== 0 || cropModalState.drag) return;
+    const { image, area, crop } = cropModalState;
+    const display = image.getBoundingClientRect();
+    if (display.width <= 0 || display.height <= 0) return;
+    event.preventDefault();
+    area.focus({ preventScroll: true });
+    area.setPointerCapture(event.pointerId);
+    cropModalState.drag = {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        corner: event.target.dataset.corner, display, crop
+    };
+}
+
+function moveCropDrag(event) {
+    if (cropModalState?.drag?.id !== event.pointerId) return;
+    const { image, area, drag } = cropModalState;
+    const display = image.getBoundingClientRect();
+    if (Math.abs(display.width - drag.display.width) > 1 || Math.abs(display.height - drag.display.height) > 1) {
+        area.releasePointerCapture(event.pointerId);
+        endCropDrag(event);
+        return;
+    }
+    const dx = (event.clientX - drag.x) * image.naturalWidth / display.width;
+    const dy = (event.clientY - drag.y) * image.naturalHeight / display.height;
+    cropModalState.crop = drag.corner
+        ? resizeCropRect(drag.crop, drag.corner, dx, dy, image.naturalWidth, image.naturalHeight)
+        : moveCropRect(drag.crop, dx, dy, image.naturalWidth, image.naturalHeight);
+    refreshCropArea();
+}
+
+function endCropDrag(event) {
+    if (cropModalState?.drag?.id === event.pointerId) cropModalState.drag = null;
+}
+
+function handleCropKeys(event) {
+    if (!cropModalState?.crop) return;
+    const { crop, image } = cropModalState;
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const step = Math.max(1, height / (event.shiftKey ? 20 : 100));
+    const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+
+    if (direction) {
+        cropModalState.crop = moveCropRect(crop, direction[0] * step, direction[1] * step, width, height);
+    } else if (['+', '=', '-'].includes(event.key)) {
+        const maxWidth = getInitialCrop(width, height).width;
+        const newWidth = clampCrop(crop.width + (event.key === '-' ? -step : step), Math.min(maxWidth, Math.max(3, maxWidth * 0.12)), maxWidth);
+        const newHeight = newWidth / CROP_ASPECT_RATIO;
+        cropModalState.crop = moveCropRect({ x: crop.x, y: crop.y, width: newWidth, height: newHeight },
+            (crop.width - newWidth) / 2, (crop.height - newHeight) / 2, width, height);
+    } else {
+        return;
+    }
+    event.preventDefault();
+    refreshCropArea();
+}
+
+function makeCropCanvas(width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+}
+
+function serializeCropCanvas(canvas) {
+    const format = /^data:image\/png[;,]/i.test(cropModalState.source) ? 'image/png' : 'image/jpeg';
+    const source = canvas.toDataURL(format, 0.95);
+    if (!source.startsWith('data:image/')) throw new Error('Empty canvas');
+    return source;
+}
+
+function rotateCropImage() {
+    if (!cropModalState?.crop) return;
+    try {
+        const { image } = cropModalState;
+        const scale = Math.min(1, MAX_CROP_DIMENSION / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = makeCropCanvas(Math.max(1, Math.round(image.naturalHeight * scale)),
+            Math.max(1, Math.round(image.naturalWidth * scale)));
+        const ctx = canvas.getContext('2d');
+        ctx.translate(canvas.width, 0);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(image, 0, 0, canvas.height, canvas.width);
+        loadCropSource(serializeCropCanvas(canvas));
+    } catch (error) {
+        setCropStatus('画像を回転できませんでした。元の向きのまま切り抜くか、別の画像を選択してください。');
+    }
+}
+
+function applyCrop() {
+    if (!cropModalState?.crop) return;
+    try {
+        const { image, crop } = cropModalState;
+        const units = Math.max(1, Math.floor(Math.min(crop.height, MAX_CROP_DIMENSION) / 4));
+        const canvas = makeCropCanvas(units * 3, units * 4);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+        closeCropModal(serializeCropCanvas(canvas));
+    } catch (error) {
+        setCropStatus('切り抜き画像を作成できませんでした。切り抜きなしで使うか、別の画像を選択してください。');
+    }
+}
+
+function setCropStatus(message) {
+    const { status } = cropModalState;
+    status.textContent = message;
+    status.hidden = !message;
+}
+
+function closeCropModal(acceptedSource) {
+    if (!cropModalState) return;
+    const { modal, image, callback } = cropModalState;
+    cropModalState = null;
+    image.onload = image.onerror = null;
+    image.removeAttribute('src');
+    if (modal.open) modal.close();
+    if (acceptedSource) callback?.(acceptedSource);
 }

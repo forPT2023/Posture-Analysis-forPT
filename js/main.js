@@ -280,76 +280,50 @@ function setupPlaneSelectionListeners() {
     });
 }
 
-// 画像アップロードのイベントリスナー
+// 画像の選択・撮影・差し替え
 function setupImageUploadListeners() {
-    // Before画像
-    const uploadAreaBefore = document.getElementById('uploadAreaBefore');
-    const fileInputBefore = document.getElementById('fileInputBefore');
-    
-    if (uploadAreaBefore && fileInputBefore) {
-        uploadAreaBefore.addEventListener('click', () => {
-            fileInputBefore.click();
+    for (const type of ['before', 'after']) {
+        const label = type === 'before' ? 'Before' : 'After';
+        const chooser = document.getElementById('fileInput' + label);
+        const choose = document.getElementById('uploadArea' + label);
+        if (!chooser || !choose) continue;
+        choose.addEventListener('click', () => chooser.click());
+        chooser.addEventListener('change', event => {
+            handleImageUpload(event.target.files[0], type);
+            event.target.value = '';
         });
-        
-        fileInputBefore.addEventListener('change', (e) => {
-            handleImageUpload(e.target.files[0], 'before');
-            // ファイル選択後にvalueをリセット（再選択を可能にする）
-            e.target.value = '';
+        document.getElementById('removeImage' + label)?.addEventListener('click', () => {
+            if (captureInteractionLocked()) return;
+            if (type === 'before') setCaptureImages(null, afterImage);
+            else setCaptureImages(beforeImage, null);
+            choose.focus();
         });
-        
-        // カメラ撮影時のガイド機能を追加
-        fileInputBefore.addEventListener('click', () => {
-            // カメラ起動前の準備（モバイルのみ）
-            if (fileInputBefore.capture === 'environment') {
-                console.log('📸 カメラモード: ガイド機能準備中');
-                // カメラ起動後にガイドを表示する処理は別途実装
+        document.getElementById('enableCameraGuide' + label)?.addEventListener('click', () => {
+            if (captureInteractionLocked()) return;
+            cancelPendingCaptureImages();
+            if (typeof cancelPendingProjectLoad === 'function') cancelPendingProjectLoad();
+            if (typeof CameraGuide === 'undefined') {
+                showToast('カメラガイドを利用できません。画像を選択してください。', 'warning');
+                chooser.click();
+                return;
             }
-        });
-    }
-    
-    // 画像アップロード - After
-    const uploadAreaAfter = document.getElementById('uploadAreaAfter');
-    const fileInputAfter = document.getElementById('fileInputAfter');
-    
-    if (uploadAreaAfter && fileInputAfter) {
-        uploadAreaAfter.addEventListener('click', () => {
-            fileInputAfter.click();
-        });
-        
-        fileInputAfter.addEventListener('change', (e) => {
-            handleImageUpload(e.target.files[0], 'after');
-            // ファイル選択後にvalueをリセット（再選択を可能にする）
-            e.target.value = '';
-        });
-        
-        // カメラ撮影時のガイド機能を追加
-        fileInputAfter.addEventListener('click', () => {
-            // カメラ起動前の準備（モバイルのみ）
-            if (fileInputAfter.capture === 'environment') {
-                console.log('📸 カメラモード: ガイド機能準備中');
-            }
-        });
-    }
-    
-    // カメラガイドボタン
-    const enableCameraGuideBefore = document.getElementById('enableCameraGuideBefore');
-    if (enableCameraGuideBefore) {
-        enableCameraGuideBefore.addEventListener('click', () => {
-            console.log('📸 カメラガイド起動: Before, plane:', selectedPlane);
-            const cameraGuide = new CameraGuide('before', selectedPlane);
-            cameraGuide.show();
-        });
-    }
-    
-    const enableCameraGuideAfter = document.getElementById('enableCameraGuideAfter');
-    if (enableCameraGuideAfter) {
-        enableCameraGuideAfter.addEventListener('click', () => {
-            console.log('📸 カメラガイド起動: After, plane:', selectedPlane);
-            const cameraGuide = new CameraGuide('after', selectedPlane);
-            cameraGuide.show();
+            const camera = new CameraGuide(type, {
+                plane: selectedPlane,
+                side: facingSide,
+                cervical: cervicalModeEnabled,
+                reference: type === 'after' ? beforeImage?.src : null,
+                onCapture: file => handleImageUpload(file, type),
+                onChooseFile: () => chooser.click()
+            });
+            camera.show();
         });
     }
 
+    document.getElementById('swapPostureImages')?.addEventListener('click', () => {
+        if (captureInteractionLocked() || !beforeImage || !afterImage) return;
+        setCaptureImages(afterImage, beforeImage);
+        showStatus('BeforeとAfterを入れ替えました。再度分析してください。', 'info');
+    });
 }
 
 // 分析・データ管理のイベントリスナー
@@ -738,93 +712,168 @@ function updateLayoutButtons() {
     console.log('📐 プレビューキャンバスのレイアウト更新:', currentLayout);
 }
 
+let captureImageRequest = 0;
+
+function captureInteractionLocked() {
+    return typeof analysisInProgress !== 'undefined' && analysisInProgress;
+}
+
+function cancelPendingCaptureImages() {
+    captureImageRequest += 1;
+    if (typeof closeCropModal === 'function') closeCropModal();
+    if (typeof CameraGuide !== 'undefined') CameraGuide.current?.close();
+}
+
 function handleImageUpload(file, type) {
-    if (!file) return;
-    
-    console.log(`📸 画像アップロード: ${type}`, file.name);
-    
-    // ファイルタイプチェック
-    if (!file.type.startsWith('image/')) {
-        showToast('画像ファイルを選択してください', 'warning');
+    if (!file || captureInteractionLocked()) return;
+    if (!file.type.startsWith('image/') && file.type !== '') {
+        showToast('画像ファイルを選択してください。', 'warning');
         return;
     }
-    
+
+    cancelPendingCaptureImages();
+    if (typeof cancelPendingProjectLoad === 'function') cancelPendingProjectLoad();
+    const request = captureImageRequest;
     const reader = new FileReader();
-    
-    reader.onload = (e) => {
-        // 🆕 クロップモーダルを開く（image-crop.js の関数を使用）
+
+    const showReadError = (message) => {
+        if (request === captureImageRequest) showToast(message, 'error');
+    };
+    reader.onload = event => {
+        if (request !== captureImageRequest || captureInteractionLocked()) return;
+        const source = event.target.result;
         if (typeof openCropModal === 'function') {
-            openCropModal(e.target.result, type, (croppedImageData) => {
-                // クロップ完了後の処理（既存ロジック）
-                processUploadedImage(croppedImageData, type);
-            });
+            openCropModal(source, type, image => processUploadedImage(image, type, request), showReadError);
         } else {
-            // フォールバック: クロップ機能がない場合はそのまま処理
-            console.warn('⚠️ クロップ機能が利用できません。元の画像を使用します。');
-            processUploadedImage(e.target.result, type);
+            processUploadedImage(source, type, request);
         }
     };
-    
-    reader.onerror = () => {
-        console.error(`❌ ファイル読み込みエラー: ${type}`);
-        showToast('ファイルの読み込みに失敗しました', 'error');
-    };
-    
+    reader.onerror = () => showReadError('画像ファイルを開けませんでした。別の画像を選択してください。');
     reader.readAsDataURL(file);
 }
 
-/**
- * アップロードされた画像を処理（クロップ後）
- * @param {string} imageData - 画像のData URL
- * @param {string} type - 'before' or 'after'
- */
-function processUploadedImage(imageData, type) {
-    const img = new Image();
-    
-    img.onload = () => {
-        if (type === 'before') {
-            beforeImage = img;
-            beforePose = null;  // 新しい画像なので姿勢データをクリア
-            beforeImageSrc = null;  // キャッシュキーをクリア
-            showPreviewThumbnail(imageData, 'previewBefore');
-            // 分析ボタンの状態を更新
-            updateAnalyzeButton();
-        } else {
-            afterImage = img;
-            afterPose = null;  // 新しい画像なので姿勢データをクリア
-            afterImageSrc = null;  // キャッシュキーをクリア
-            showPreviewThumbnail(imageData, 'previewAfter');
-            // 分析ボタンの状態を更新
-            updateAnalyzeButton();
+function readCaptureImage(source) {
+    return new Promise((resolve, reject) => {
+        if (typeof source !== 'string' || !source) {
+            reject(new Error('画像が選択されていません。'));
+            return;
         }
-        
-        // 両方の画像がアップロードされたら分析ボタンを有効化
-        updateAnalyzeButton();
-    };
-    
-    img.onerror = () => {
-        console.error(`❌ 画像読み込みエラー: ${type}`);
-        showToast('画像の読み込みに失敗しました', 'error');
-    };
-    
-    img.src = imageData;
+        const image = new Image();
+        const fail = () => {
+            image.onload = image.onerror = null;
+            reject(new Error('画像を開けませんでした。JPEGまたはPNGで保存し直してお試しください。'));
+        };
+        image.onload = () => {
+            if (!image.naturalWidth || !image.naturalHeight) {
+                fail();
+                return;
+            }
+            image.onload = image.onerror = null;
+            resolve(image);
+        };
+        image.onerror = fail;
+        image.src = source;
+    });
+}
+
+async function processUploadedImage(imageData, type, request = captureImageRequest) {
+    try {
+        const image = await readCaptureImage(imageData);
+        if (request !== captureImageRequest || captureInteractionLocked()) return;
+        if (type === 'before') setCaptureImages(image, afterImage);
+        else setCaptureImages(beforeImage, image);
+    } catch (error) {
+        if (request === captureImageRequest) showToast(error.message, 'error');
+    }
+}
+
+function setCaptureImages(nextBefore, nextAfter) {
+    cancelPendingCaptureImages();
+    if (typeof cancelPendingProjectLoad === 'function') cancelPendingProjectLoad();
+    const beforeChanged = nextBefore !== beforeImage;
+    const afterChanged = nextAfter !== afterImage;
+
+    if (beforeChanged) {
+        beforeImage = nextBefore;
+        beforeOriginalImage = null;
+        beforePose = null;
+        beforeImageSrc = null;
+        showPreviewThumbnail(beforeImage?.src, 'previewBefore');
+    }
+    if (afterChanged) {
+        afterImage = nextAfter;
+        afterOriginalImage = null;
+        afterPose = null;
+        afterImageSrc = null;
+        showPreviewThumbnail(afterImage?.src, 'previewAfter');
+    }
+    if (beforeChanged || afterChanged) invalidateCaptureResults();
+    updateAnalyzeButton();
+}
+
+function invalidateCaptureResults() {
+    for (const id of ['reportContent', 'displaySettings', 'dataManagementSection', 'exportSection']) {
+        const element = document.getElementById(id);
+        if (element) element.style.display = 'none';
+    }
+    for (const id of ['comparisonArea', 'metricsArea']) {
+        document.getElementById(id)?.replaceChildren();
+    }
+    const emptyState = document.getElementById('emptyState');
+    if (emptyState) emptyState.style.display = 'flex';
+    hidePreviewZoomControls();
 }
 
 function showPreviewThumbnail(src, elementId) {
     const preview = document.getElementById(elementId);
     if (!preview) return;
-    
-    preview.innerHTML = `<img src="${src}" alt="Preview">`;
-    preview.classList.add('active');
+    preview.replaceChildren();
+    preview.classList.toggle('active', Boolean(src));
+    if (!src) return;
+
+    const image = document.createElement('img');
+    image.alt = elementId === 'previewBefore' ? 'Before画像のプレビュー' : 'After画像のプレビュー';
+    image.src = src;
+    preview.appendChild(image);
+}
+
+function refreshCaptureControls() {
+    const locked = captureInteractionLocked();
+    for (const [label, image] of [['Before', beforeImage], ['After', afterImage]]) {
+        const choose = document.getElementById('uploadArea' + label);
+        const camera = document.getElementById('enableCameraGuide' + label);
+        const remove = document.getElementById('removeImage' + label);
+        const buttonText = image ? '差し替える' : '画像を選ぶ';
+
+        if (choose) {
+            choose.disabled = locked;
+            choose.setAttribute('aria-label', label + (image ? '画像を差し替える' : '画像を選ぶ'));
+            const text = choose.querySelector('.upload-action-label');
+            if (text) text.textContent = buttonText;
+        }
+        if (camera) camera.disabled = locked;
+        if (remove) {
+            remove.disabled = locked;
+            remove.hidden = !image;
+        }
+    }
+
+    const pairReady = Boolean(beforeImage && afterImage);
+    const swap = document.getElementById('swapPostureImages');
+    const analyze = document.getElementById('analyzeBtn');
+    if (swap) swap.disabled = locked || !pairReady;
+    if (analyze) analyze.disabled = locked || !pairReady;
+    return pairReady;
 }
 
 function updateAnalyzeButton() {
-    const analyzeBtn = document.getElementById('analyzeBtn');
-    if (!analyzeBtn) return;
-    
-    if (beforeImage && afterImage) {
-        analyzeBtn.disabled = false;
-        showStatus('分析を開始する準備ができました', 'success');
+    const pairReady = refreshCaptureControls();
+    if (captureInteractionLocked()) return;
+    if (pairReady) {
+        showStatus('分析を開始する準備ができました。', 'success');
+    } else {
+        const missing = beforeImage ? 'After画像' : afterImage ? 'Before画像' : 'BeforeとAfterの画像';
+        showStatus(missing + 'を選ぶか、撮影してください。', 'info');
     }
 }
 
