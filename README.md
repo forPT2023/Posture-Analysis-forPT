@@ -38,6 +38,8 @@ npm test
 python3 -m http.server 3000 --bind 127.0.0.1
 ```
 
+配信するHTMLやアプリのJS・CSSを更新するときは、`sw.js` の配信版番号 `VERSION` を進めて `npm run prepare-release` を実行し、HTML・Service Workerの照合情報を更新します。
+
 公開前の実機確認では、患者情報を含まないテスト写真を使用します。
 
 - iPhone/Safari と Android/Chrome でカメラを許可・拒否し、キャンセル後にカメラが停止することを確認します。Afterで重ね合わせ、撮影後に端末を回転し、トリミングを適用またはキャンセルします。

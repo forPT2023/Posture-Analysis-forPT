@@ -111,3 +111,51 @@ test('offline model preparation is recorded after all required assets are stored
     cached.delete('/libs/mediapipe/pose_landmark_full.tflite');
     assert.equal((await send('OFFLINE_STATUS')).ready, false);
 });
+
+test('service worker rejects an old HTML release and accepts a matched shell only', async () => {
+    const listeners = {};
+    const origin = 'https://example.test';
+    const cached = new Map();
+    const precached = [];
+    let page = '<html>previous release</html>';
+    const scope = {
+        self: { location: { origin }, addEventListener(name, listener) { listeners[name] = listener; } },
+        URL, Request, Response,
+        fetch: async () => new Response(page),
+        caches: { open: async () => ({
+            match: async key => cached.get(key),
+            addAll: async requests => { precached.push(...requests); },
+            put: async (key, response) => cached.set(key, await response.text())
+        }) }
+    };
+    vm.createContext(scope);
+    vm.runInContext(read('../sw.js'), scope);
+    const runInstall = () => {
+        let installed;
+        listeners.install({ waitUntil(task) { installed = task; } });
+        return installed;
+    };
+    await assert.rejects(runInstall(), /Release HTML does not match/);
+    assert.equal(precached.length, 0);
+    page = read('../index.html');
+    await runInstall();
+    assert.equal(cached.get('/'), page);
+    const main = precached.find(request => new URL(request.url).pathname === '/js/main.js');
+    assert.ok(main.integrity.startsWith('sha256-'));
+    assert.equal(main.cache, 'reload');
+});
+
+test('HTML and service worker use matching release IDs and actual asset hashes', () => {
+    const { createHash } = require('node:crypto');
+    const html = read('../index.html');
+    const scope = vm.createContext({ self: { addEventListener() {} } });
+    vm.runInContext(read('../sw.js'), scope);
+    const { version, integrity } = vm.runInContext('({ version: VERSION, integrity: assetIntegrity })', scope);
+    assert.ok(html.includes('<meta name="app-release" content="' + version + '">'));
+    for (const [path, digest] of Object.entries(integrity)) {
+        const file = fs.readFileSync(new URL('..' + path, 'file://' + __dirname + '/'));
+        assert.equal(digest, 'sha256-' + createHash('sha256').update(file).digest('base64'), path);
+        assert.ok(html.includes(path.slice(1) + '?v=' + version + '" integrity="' + digest + '"'), path);
+    }
+    assert.equal(Object.keys(integrity).length, [...html.matchAll(/\?v=[^"]+" integrity="/g)].length);
+});

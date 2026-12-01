@@ -1,19 +1,21 @@
-const VERSION = '14.0.0';
+const VERSION = '14.0.0-r2';
 const CACHE_PREFIX = 'posture-analysis-';
 const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION;
 const MODEL_CACHE = CACHE_PREFIX + 'model-0.5.1675469404';
-const versionedAssets = [
-    '/css/style.css',
-    '/css/camera-guide.css',
-    '/css/image-crop.css',
-    '/css/project-report.css',
-    '/js/camera-guide.js',
-    '/js/landmark-editor.js',
-    '/js/image-crop.js',
-    '/js/main.js',
-    '/js/project-report.js',
-    '/js/offline.js'
-].map(path => path + '?v=' + VERSION);
+// Refreshed by npm run prepare-release when the release assets change.
+const assetIntegrity = {
+    "/css/style.css": "sha256-jak1CiAGEN1PYtW2XgLi9zkPD/o6/v4ccc3cZEskeJg=",
+    "/css/camera-guide.css": "sha256-7ZZLMgeUcd/xOUTVWUNQvOAV6+Wq/B9hRpgrkF/YFwk=",
+    "/css/image-crop.css": "sha256-wepSnLAab2r0QlzzamGcBPte9Q/sMGlnnc4qw2pehVg=",
+    "/css/project-report.css": "sha256-uAmqlonTAkuwG3xPDQKXDPp5ZUwndPx2mLq+Y0NAwxc=",
+    "/js/camera-guide.js": "sha256-+ODj4OAJTkpKmGLh4Pih52GlnirIoOSdJJXm2WDyHYQ=",
+    "/js/landmark-editor.js": "sha256-L0hMhnNVvBP4o10FW7QtDXBtzP0EB3MuFdygmQLNyLk=",
+    "/js/image-crop.js": "sha256-hhhFM6tA+Z1+HD1bEYuuWk+UEkBH0MsJBEeaaw2yPXE=",
+    "/js/main.js": "sha256-tzZgdNTmBmkScqBKwiGC9yoEHizYPo0ZcdcsydCtxp8=",
+    "/js/project-report.js": "sha256-lFLAfW1TbxzcPLPpPR54w3suYAcERuCeN0qGdjtibYk=",
+    "/js/offline.js": "sha256-yGHBm2G2M86ZxrHDtHPl8JJ7/zcexwBWVM8a6fmmWjQ="
+};
+const versionedAssets = Object.keys(assetIntegrity).map(path => path + '?v=' + VERSION);
 const shellAssets = ['/', '/manifest.json',
     '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
     '/images/frontal_icon.jpeg', '/images/sagittal_icon.jpeg', '/images/demo-posture.jpg',
@@ -34,10 +36,28 @@ const modelAssets = [
     'pose_solution_wasm_bin.wasm'
 ].map(file => '/libs/mediapipe/' + file);
 
+function makeShellRequest(path) {
+    const url = new URL(path, self.location.origin);
+    const integrity = versionedAssets.includes(path) ? assetIntegrity[url.pathname] : undefined;
+    return new Request(url, { cache: 'reload', integrity });
+}
+
+async function loadReleasePage() {
+    const response = await fetch(makeShellRequest('/'));
+    const marker = '<meta name="app-release" content="' + VERSION + '">';
+    if (!response.ok || !(await response.clone().text()).includes(marker)) {
+        throw new Error('Release HTML does not match the service worker.');
+    }
+    return response;
+}
+
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(SHELL_CACHE).then(cache =>
-        cache.addAll(shellAssets.map(path => new Request(path, { cache: 'reload' })))
-    ));
+    event.waitUntil((async () => {
+        const cache = await caches.open(SHELL_CACHE);
+        const releasePage = await loadReleasePage();
+        await cache.addAll(shellAssets.filter(path => path !== '/').map(makeShellRequest));
+        await cache.put('/', releasePage);
+    })());
 });
 
 self.addEventListener('activate', event => {
@@ -51,22 +71,18 @@ self.addEventListener('activate', event => {
     })());
 });
 
-// A navigation uses the latest release online and the installed shell offline.
-async function navigationResponse(request) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+// Keep source files and HTML on the same verified release until its update is accepted.
+async function navigationResponse() {
+    const cache = await caches.open(SHELL_CACHE);
+    const installedPage = await cache.match('/');
+    if (installedPage) return installedPage;
     try {
-        const response = await fetch(request, { signal: controller.signal });
-        if (response.ok) return response;
+        return await loadReleasePage();
     } catch (_) {
-        // Serve the installed shell if the network cannot be reached.
-    } finally {
-        clearTimeout(timer);
-    }
-    return (await (await caches.open(SHELL_CACHE)).match('/')) ||
-        new Response('オフラインです。接続できるときにページを開いてください。', {
+        return new Response('画面を準備できません。接続を確認して、もう一度お試しください。', {
             status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
         });
+    }
 }
 
 async function assetResponse(request, cacheName) {
@@ -89,11 +105,16 @@ self.addEventListener('fetch', event => {
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== self.location.origin) return;
     if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
-        event.respondWith(navigationResponse(request));
+        event.respondWith(navigationResponse());
         return;
     }
     const key = url.pathname + url.search;
-    if (shellAssets.includes(key)) event.respondWith(assetResponse(request, SHELL_CACHE));
+    if (shellAssets.includes(key)) {
+        event.respondWith((async () => {
+            const cached = await (await caches.open(SHELL_CACHE)).match(request);
+            return cached || fetch(versionedAssets.includes(key) ? makeShellRequest(key) : request);
+        })());
+    }
     if (modelAssets.includes(key)) event.respondWith(assetResponse(request, MODEL_CACHE));
 });
 
