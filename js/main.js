@@ -118,10 +118,18 @@ function todayForReport(date = new Date()) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    // 旧版のHTMLと新しいスクリプトが一緒に届いた場合は、処理せず再読み込みを案内する。
+    if (!document.getElementById('sampleAnalysisBtn')) {
+        const overlay = document.getElementById('initLoadingOverlay');
+        if (overlay) overlay.style.display = 'none';
+        showStatus('アプリの更新が利用できます。ページを再読み込みしてください。', 'info');
+        return;
+    }
     document.getElementById('reportDate').value = todayForReport();
     syncReportMetadata();
     setupEventListeners();
     setupProjectStart();
+    document.documentElement.dataset.appReady = 'true';
 });
 
 function createPoseEngine() {
