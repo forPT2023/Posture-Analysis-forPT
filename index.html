@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="css/style.css?v=14.0.0">
     <link rel="stylesheet" href="css/camera-guide.css?v=14.0.0">
     <link rel="stylesheet" href="css/image-crop.css?v=14.0.0">
+    <link rel="stylesheet" href="css/project-report.css?v=14.0.0">
 </head>
 <body>
     <div class="container">
@@ -352,13 +353,9 @@
                     <button class="btn btn-success" id="saveDataBtn" style="margin-bottom: 8px;">
                         <i class="fas fa-save"></i> プロジェクトを保存
                     </button>
-                    <button class="btn btn-success" id="loadDataBtn">
-                        <i class="fas fa-folder-open"></i> プロジェクトを読み込み
-                    </button>
-                    <input type="file" id="loadDataInput" accept=".json" style="display: none;">
                     
                     <p style="font-size: 0.85rem; color: #666; margin-top: 12px; line-height: 1.5;">
-                        <i class="fas fa-info-circle"></i> 作業中のデータ（画像・姿勢データ・設定）をJSON形式で保存できます。
+                        <i class="fas fa-info-circle"></i> JSONには写真と入力情報が含まれます。保存先と共有相手を確認してください。
                     </p>
                 </div>
 
@@ -429,6 +426,11 @@
                                         <span class="document-patient" id="previewPatient">氏名</span>
                                         <span class="document-date" id="previewDate"></span>
                                     </div>
+                                    <div class="document-measurement">
+                                        <span id="previewMeasurementMode"></span>
+                                        <span id="previewAppVersion"></span>
+                                        <p class="document-measurement-note" id="previewMeasurementNote"></p>
+                                    </div>
                                 </div>
 
                                 <!-- 比較画像エリア -->
@@ -485,6 +487,31 @@
         </div>
     </div>
 
+    <dialog class="report-export-dialog" id="reportExportDialog" aria-labelledby="reportExportHeading">
+        <form id="reportExportForm">
+            <h2 id="reportExportHeading">レポートの出力内容を確認</h2>
+            <dl class="report-export-details">
+                <dt>タイトル</dt><dd id="reportExportTitle"></dd>
+                <dt>氏名</dt><dd id="reportExportName"></dd>
+                <dt>日付</dt><dd id="reportExportDate"></dd>
+                <dt>測定条件</dt><dd id="reportExportMode"></dd>
+            </dl>
+            <div class="report-export-images">
+                <figure><img id="reportExportBefore" alt=""><figcaption>Before（施術前）</figcaption></figure>
+                <figure><img id="reportExportAfter" alt=""><figcaption>After（施術後）</figcaption></figure>
+            </div>
+            <label class="checkbox-label">
+                <input id="reportExportHideName" type="checkbox" aria-describedby="reportExportPrivacyHelp" autofocus>
+                <span>レポートとファイル名から氏名欄を省く</span>
+            </label>
+            <p class="report-export-help" id="reportExportPrivacyHelp">タイトルと写真はそのまま出力されます。</p>
+            <div class="report-export-actions">
+                <button class="btn btn-secondary" type="button" id="reportExportCancel">戻る</button>
+                <button class="btn btn-primary" type="submit" id="reportExportConfirm">保存</button>
+            </div>
+        </form>
+    </dialog>
+
     <!-- ローカルの解析・出力ライブラリ -->
     <script src="/libs/mediapipe/pose.js"></script>
     <script src="/libs/mediapipe/camera_utils.js"></script>
@@ -497,6 +524,7 @@
     <script src="js/landmark-editor.js?v=14.0.0"></script>
     <script src="js/image-crop.js?v=14.0.0"></script>
     <script src="js/main.js?v=14.0.0"></script>
+    <script src="js/project-report.js?v=14.0.0"></script>
     <script src="js/offline.js?v=14.0.0"></script>
 </body>
 </html>
