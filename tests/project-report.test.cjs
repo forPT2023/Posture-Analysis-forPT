@@ -228,3 +228,42 @@ test('export awaits encoding, omits the selected name in the report and filename
     assert.equal(app.downloads.length, 1);
     assert.equal(app.statuses.at(-1)[1], 'error');
 });
+
+test('JPEG and PDF use the selected landscape A4 sheet and distinct output formats', async () => {
+    const app = makeApp();
+    await app.load(savedProject({ layout: 'horizontal' }));
+    app.context.html2canvas = async (_sheet, options) => {
+        assert.equal(options.width, 1123);
+        assert.equal(options.height, 794);
+        return {
+            toBlob(callback, mime) {
+                assert.equal(mime, 'image/jpeg');
+                callback(new Blob(['JPEG'], { type: mime }));
+            },
+            toDataURL(mime) {
+                assert.equal(mime, 'image/jpeg');
+                return 'data:image/jpeg;base64,SlBFRw==';
+            }
+        };
+    };
+    const calls = [];
+    app.context.window.jspdf.jsPDF = class TestPDF {
+        constructor(options) { calls.push(options); }
+        internal = { pageSize: { getWidth: () => 297, getHeight: () => 210 } };
+        addImage(...image) { calls.push(image); }
+        output(type) {
+            assert.equal(type, 'blob');
+            return new Blob(['PDF'], { type: 'application/pdf' });
+        }
+    };
+    await app.run("exportDoc('jpg')");
+    await app.run("exportDoc('pdf')");
+    assert.equal(app.downloads[0].blob.type, 'image/jpeg');
+    assert.equal(app.downloads[1].blob.type, 'application/pdf');
+    assert.match(app.downloads[0].filename, /\.jpg$/);
+    assert.match(app.downloads[1].filename, /\.pdf$/);
+    assert.equal(calls[0].orientation, 'landscape');
+    assert.equal(calls[0].format, 'a4');
+    assert.deepEqual(calls[1].slice(1), ['JPEG', 0, 0, 297, 210]);
+    assert.ok(app.stages.every(stage => stage.removed));
+});
