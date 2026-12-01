@@ -1,11 +1,11 @@
-// 姿勢分析ツール v13.16.0 - メインスクリプト（最適化版）
+// 姿勢分析アプリ forPT
 
 // ========================================
 // 定数定義
 // ========================================
 
 // アプリケーション設定
-const APP_VERSION = '13.16.0';
+const APP_VERSION = '14.0.0';
 const DEBUG_MODE = false; // 本番環境ではfalse
 
 // ROM（後屈可動域）判定基準
@@ -41,7 +41,7 @@ const DRAW_CONFIG = {
 // MediaPipe設定
 const MEDIAPIPE_CONFIG = {
     MODEL_COMPLEXITY: 1,
-    SMOOTH_LANDMARKS: true,
+    SMOOTH_LANDMARKS: false,
     MIN_DETECTION_CONFIDENCE: 0.3,  // 元の値に戻す
     MIN_TRACKING_CONFIDENCE: 0.3    // 元の値に戻す
 };
@@ -89,7 +89,7 @@ let afterColor = COLORS.AFTER;
 // 矢状面分析設定（矢状面モード選択時のみ有効）
 let facingSide = 'left'; // 'left' または 'right'（デフォルト: 左側面）
 let cervicalModeEnabled = false; // 頸部モードの有効/無効（初期値: false = 全身姿勢モード）
-let enableAlignment = false; // アライメント評価モード（初期値: false）
+let enableAlignment = true; // 頸部モードを選択した場合の初期値
 let enableROM = false; // 後屈可動域測定モード（初期値: false）
 let showSagittalMarkers = true; // マーカー表示
 let showSagittalLines = true; // 測定線表示
@@ -120,113 +120,116 @@ let originalLandmarks = null;
 let isDraggingLandmark = false;
 let draggedLandmarkIndex = -1;
 
-// MediaPipe Pose インスタンス
 let pose = null;
-let mediaPipeReady = false;
+let analysisInProgress = false;
+let startingSample = false;
 
-// ローディング表示を更新
-function updateLoadingProgress(percent) {
-    const progressBar = document.getElementById('loadingProgress');
-    if (progressBar) {
-        progressBar.style.width = percent + '%';
-    }
+function todayForReport(date = new Date()) {
+    const parts = new Intl.DateTimeFormat('ja-JP', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(date);
+    const value = type => parts.find(part => part.type === type).value;
+    return [value('year'), value('month'), value('day')].join('-');
 }
 
-// ローディング表示を非表示
-function hideLoadingOverlay() {
-    const overlay = document.getElementById('initLoadingOverlay');
-    if (overlay) {
-        overlay.style.opacity = '0';
-        setTimeout(() => {
-            overlay.style.display = 'none';
-        }, 300);
-    }
-}
-
-document.addEventListener('DOMContentLoaded', function() {
-    console.log('✅ DOMContentLoaded: ページ読み込み完了');
-    updateLoadingProgress(20);
-    
-    // 今日の日付を設定
-    const today = new Date().toISOString().split('T')[0];
-    const dateInput = document.getElementById('reportDate');
-    const datePreview = document.getElementById('previewDate');
-    if (dateInput && datePreview) {
-        dateInput.value = today;
-        datePreview.textContent = formatDate(today);
-    }
-    
-    updateLoadingProgress(40);
-    
-    // イベントリスナー設定（MediaPipe初期化前に実行）
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('reportDate').value = todayForReport();
+    syncReportMetadata();
     setupEventListeners();
-    
-    updateLoadingProgress(60);
-    
-    // MediaPipe Pose初期化（遅延実行）
-    console.log('⏳ MediaPipe読み込み待機中...');
-    waitForMediaPipe();
+    setupProjectStart();
 });
 
-function waitForMediaPipe() {
-    // Poseクラスが利用可能になるまで待機
-    if (typeof Pose !== 'undefined') {
-        console.log('✅ MediaPipeライブラリ検出');
-        updateLoadingProgress(80);
-        initMediaPipe();
-    } else {
-        console.log('⏳ MediaPipeライブラリ待機中...');
-        setTimeout(waitForMediaPipe, 100);
-    }
+function createPoseEngine() {
+    if (typeof Pose !== 'function') throw new Error('分析モデルを読み込めません。接続を確認し、ページを開き直してください。');
+    const engine = new Pose({ locateFile: file => new URL('/libs/mediapipe/' + file, window.location.origin).href });
+    engine.setOptions({
+        modelComplexity: MEDIAPIPE_CONFIG.MODEL_COMPLEXITY,
+        smoothLandmarks: MEDIAPIPE_CONFIG.SMOOTH_LANDMARKS,
+        enableSegmentation: false,
+        minDetectionConfidence: MEDIAPIPE_CONFIG.MIN_DETECTION_CONFIDENCE,
+        minTrackingConfidence: MEDIAPIPE_CONFIG.MIN_TRACKING_CONFIDENCE
+    });
+    return engine;
 }
 
-function initMediaPipe() {
-    console.log('🚀 MediaPipe Pose初期化開始');
-    
-    try {
-        if (typeof Pose === 'undefined') {
-            console.error('❌ Poseクラスが見つかりません');
-            updateLoadingProgress(100);
-            hideLoadingOverlay();
-            setTimeout(() => {
-                alert('MediaPipeライブラリの読み込みに失敗しました。\nページを再読み込みしてください。');
-            }, 1000);
-            return;
-        }
-        
-        pose = new Pose({
-            locateFile: (file) => {
-                console.log('📦 MediaPipeファイル:', file);
-                return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
+function resetAnalysisProject() {
+    cancelPendingProjectLoad();
+    selectedPlane = 'frontal';
+    facingSide = 'left';
+    cervicalModeEnabled = false;
+    enableAlignment = true;
+    enableROM = false;
+    currentLayout = 'horizontal';
+    showSkeleton = true;
+    showMetrics = true;
+    showReferenceLine = true;
+    showSagittalMarkers = true;
+    showSagittalLines = true;
+    showSagittalReference = true;
+    showCervicalMetrics = true;
+    lineWidth = DRAW_CONFIG.LINE_WIDTH;
+    beforeColor = COLORS.BEFORE;
+    afterColor = COLORS.AFTER;
+    document.getElementById('reportTitle').value = 'ビフォーアフター';
+    document.getElementById('patientName').value = '';
+    document.getElementById('reportDate').value = todayForReport();
+    setCaptureImages(null, null);
+    updateCaptureQuality();
+    resetPreviewZoom();
+    syncProjectControls();
+    syncReportMetadata();
+}
+
+function mayReplaceProject() {
+    const hasWork = Boolean(beforeImage || afterImage || document.getElementById('patientName').value ||
+        document.getElementById('reportTitle').value !== 'ビフォーアフター');
+    return !hasWork || window.confirm('今の作業を閉じます。保存していない変更は失われます。続けますか？');
+}
+
+function setupProjectStart() {
+    const newButton = document.getElementById('newAnalysisBtn');
+    const sampleButton = document.getElementById('sampleAnalysisBtn');
+    newButton.addEventListener('click', () => {
+        if (analysisInProgress || startingSample || !mayReplaceProject()) return;
+        resetAnalysisProject();
+        document.getElementById('uploadAreaBefore').focus();
+    });
+    sampleButton.addEventListener('click', async () => {
+        if (analysisInProgress || startingSample || !mayReplaceProject()) return;
+        startingSample = true;
+        sampleButton.disabled = true;
+        newButton.disabled = true;
+        const originalBefore = beforeImage;
+        const originalAfter = afterImage;
+        try {
+            const response = await fetch('/images/demo-posture.jpg');
+            if (!response.ok) throw new Error('サンプル写真を読み込めませんでした。');
+            const blob = await response.blob();
+            const dataURL = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error('サンプル写真を読み込めませんでした。'));
+                reader.readAsDataURL(blob);
+            });
+            const image = await readCaptureImage(dataURL);
+            if (analysisInProgress || beforeImage !== originalBefore || afterImage !== originalAfter) return;
+            resetAnalysisProject();
+            document.getElementById('reportTitle').value = '姿勢比較サンプル';
+            syncReportMetadata();
+            setCaptureImages(image, image);
+            await analyzePose();
+            if (beforePose && afterPose) {
+                showToast('サンプルでは同じ写真を使い、比較画面を確認できます。', 'info');
+                document.querySelector('.preview-area').scrollIntoView({ block: 'start' });
             }
-        });
-        
-        pose.setOptions({
-            modelComplexity: MEDIAPIPE_CONFIG.MODEL_COMPLEXITY,
-            smoothLandmarks: MEDIAPIPE_CONFIG.SMOOTH_LANDMARKS,
-            enableSegmentation: false,
-            smoothSegmentation: false,
-            minDetectionConfidence: MEDIAPIPE_CONFIG.MIN_DETECTION_CONFIDENCE,
-            minTrackingConfidence: MEDIAPIPE_CONFIG.MIN_TRACKING_CONFIDENCE  
-        });
-        
-        mediaPipeReady = true;
-        updateLoadingProgress(100);
-        console.log('✅ MediaPipe Pose初期化完了');
-        
-        // ローディング表示を非表示
-        setTimeout(() => {
-            hideLoadingOverlay();
-        }, 500);
-        
-    } catch (error) {
-        console.error('❌ MediaPipe Pose 初期化エラー:', error);
-        updateLoadingProgress(100);
-        hideLoadingOverlay();
-        setTimeout(() => {
-            alert('MediaPipeの初期化に失敗しました。\nエラー: ' + error.message);
-        }, 1000);
-    }
+        } catch (_) {
+            showStatus('サンプルを読み込めませんでした。接続を確認して、もう一度お試しください。', 'error');
+        } finally {
+            startingSample = false;
+            sampleButton.disabled = false;
+            newButton.disabled = false;
+        }
+    });
 }
 
 // ========================================
@@ -273,82 +276,20 @@ function setupBasicInfoListeners() {
 
 // 面選択（前額面・矢状面）のイベントリスナー
 function setupPlaneSelectionListeners() {
-    // 撮影面選択
     document.querySelectorAll('input[name="plane"]').forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            selectedPlane = e.target.value;
-            console.log('✅ 撮影面変更:', selectedPlane);
-            
-            // 矢状面モード選択カードの表示/非表示（撮影側面選択も内蔵）
-            const sagittalModeCard = document.getElementById('sagittalModeCard');
-            if (sagittalModeCard) {
-                sagittalModeCard.style.display = selectedPlane === 'sagittal' ? 'block' : 'none';
-            }
-            
-            // 矢状面分析グループ（頸部機能評価セクション）の表示/非表示
-            // 矢状面 AND 頸部モード時のみ表示
-            const sagittalAnalysisGroup = document.getElementById('sagittalAnalysisGroup');
-            if (sagittalAnalysisGroup) {
-                const shouldShow = selectedPlane === 'sagittal' && cervicalModeEnabled;
-                sagittalAnalysisGroup.style.display = shouldShow ? 'block' : 'none';
-                console.log('📐 矢状面分析グループ（頸部機能評価）:', shouldShow ? '表示' : '非表示');
-            }
-            
-            // 前額面モード時は矢状面分析を無効化
-            if (selectedPlane !== 'sagittal') {
-                cervicalModeEnabled = false;
-                enableAlignment = false;
-                enableROM = false;
-                console.log('✅ 前額面モード: 矢状面分析無効');
-            } else {
-                // 矢状面モード時は現在の選択を読み込む
-                const sagittalModeRadio = document.querySelector('input[name="sagittalMode"]:checked');
-                if (sagittalModeRadio) {
-                    cervicalModeEnabled = sagittalModeRadio.value === 'cervical';
-                    console.log('✅ 矢状面分析モード有効化:', { cervicalModeEnabled });
-                }
-            }
-            
+        radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            selectedPlane = radio.value;
+            syncProjectControls();
             updateDisplay();
         });
     });
-    
-    // 矢状面モード選択（全身 / 頸部）
+
     document.querySelectorAll('input[name="sagittalMode"]').forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            cervicalModeEnabled = e.target.value === 'cervical';
-            console.log('✅ 矢状面測定モード変更:', e.target.value, '頸部モード:', cervicalModeEnabled);
-            
-            // 矢状面分析グループ（頸部機能評価セクション）の表示/非表示
-            const sagittalAnalysisGroup = document.getElementById('sagittalAnalysisGroup');
-            if (sagittalAnalysisGroup) {
-                sagittalAnalysisGroup.style.display = cervicalModeEnabled ? 'block' : 'none';
-                console.log('📐 矢状面分析グループ（頸部機能評価）:', cervicalModeEnabled ? '表示' : '非表示');
-            }
-            
-            // 頸部詳細設定の表示/非表示
-            const cervicalDetailSettings = document.getElementById('cervicalDetailSettings');
-            if (cervicalDetailSettings) {
-                cervicalDetailSettings.style.display = cervicalModeEnabled ? 'block' : 'none';
-            }
-            
-            // 頸部モードON時はアライメント評価をデフォルトで選択
-            const enableAlignmentRadio = document.getElementById('enableAlignment');
-            const enableROMRadio = document.getElementById('enableROM');
-            
-            if (cervicalModeEnabled) {
-                // 頸部モード有効化時: アライメント評価を選択
-                enableAlignment = true;
-                enableROM = false;
-                if (enableAlignmentRadio) enableAlignmentRadio.checked = true;
-                console.log('✅ アライメント評価を自動選択');
-            } else {
-                // 頸部モードOFF時はリセット
-                enableAlignment = false;
-                enableROM = false;
-                if (enableAlignmentRadio) enableAlignmentRadio.checked = true;  // デフォルトに戻す
-            }
-            
+        radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            cervicalModeEnabled = radio.value === 'cervical';
+            syncProjectControls();
             updateDisplay();
         });
     });
@@ -680,7 +621,12 @@ function showStatus(message, type = 'info') {
     else if (type === 'success') icon = 'fa-check-circle';
     else if (type === 'error') icon = 'fa-exclamation-triangle';
     
-    statusEl.innerHTML = `<i class="fas ${icon}"></i><span>${message}</span>`;
+    const symbol = document.createElement('i');
+    symbol.className = `fas ${icon}`;
+    symbol.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('span');
+    body.textContent = message;
+    statusEl.replaceChildren(symbol, body);
 }
 
 // トーストメッセージ表示関数
@@ -710,7 +656,12 @@ function showToast(message, type = 'info', duration = 3000) {
         color = '#FF9800';
     }
     
-    toast.innerHTML = `<i class="fas ${icon}"></i><span>${message}</span>`;
+    const symbol = document.createElement('i');
+    symbol.className = `fas ${icon}`;
+    symbol.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('span');
+    body.textContent = message;
+    toast.replaceChildren(symbol, body);
     
     // スタイル適用
     Object.assign(toast.style, {
@@ -892,192 +843,153 @@ function updateAnalyzeButton() {
     }
 }
 
+function setAnalysisBusy(busy) {
+    analysisInProgress = busy;
+    const button = document.getElementById('analyzeBtn');
+    button.setAttribute('aria-busy', String(busy));
+    document.getElementById('loadDataBtn').disabled = busy;
+    document.getElementById('newAnalysisBtn').disabled = busy || startingSample;
+    document.getElementById('sampleAnalysisBtn').disabled = busy || startingSample;
+    refreshCaptureControls();
+}
+
 async function analyzePose() {
-    if (!beforeImage || !afterImage) {
-        showToast('Before/After両方の画像をアップロードしてください', 'warning');
-        return;
-    }
-    
-    if (!pose || !mediaPipeReady) {
-        showToast('MediaPipe Poseを初期化中です。少々お待ちください...', 'warning');
-        console.log('⏳ MediaPipe準備待機中...');
-        
-        // MediaPipeの準備ができるまで待機（最大10秒）
-        let waitTime = 0;
-        while (!mediaPipeReady && waitTime < 10000) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            waitTime += 500;
-        }
-        
-        if (!mediaPipeReady) {
-            showToast('MediaPipeの初期化に失敗しました。ページを再読み込みしてください。', 'error');
-            return;
-        }
-    }
-    
-    console.log('🤖 姿勢分析開始');
-    console.log('📊 現在の設定:', { 
-        selectedPlane, 
-        cervicalModeEnabled, 
-        enableAlignment, 
-        enableROM,
-        showCervicalMetrics,
-        showMetrics
-    });
-    showStatus('姿勢を分析中...', 'analyzing');
-    
+    if (analysisInProgress || !beforeImage || !afterImage) return;
+    cancelPendingProjectLoad();
+    const images = { before: beforeImage, after: afterImage };
+    setAnalysisBusy(true);
     try {
-        // Before画像の分析（キャッシュがあれば再利用）
-        const beforeSrc = beforeImage.src;
-        if (beforeImageSrc === beforeSrc && beforePose) {
-            console.log('✅ Before画像のキャッシュを使用');
-        } else {
-            showStatus('Before画像を分析中... (1/2)', 'analyzing');
-            
-            // 元画像を保存（高解像度エクスポート用）
-            beforeOriginalImage = beforeImage;
-            console.log('💾 Before元画像を保存:', beforeImage.width, 'x', beforeImage.height);
-            
-            beforePose = await detectPose(beforeImage);
-            beforeImageSrc = beforeSrc;  // キャッシュキーを保存
-            
-            if (!beforePose || !beforePose.poseLandmarks) {
-                throw new Error('Before画像から姿勢を検出できませんでした。\n人物が正面または横向きで全身が写っているか確認してください。');
-            }
-            
-            console.log('✅ Before画像の分析完了:', {
-                imageId: beforePose._imageId,
-                landmarkCount: beforePose.poseLandmarks.length,
-                ear: beforePose.poseLandmarks[7] ? `(${beforePose.poseLandmarks[7].x.toFixed(3)}, ${beforePose.poseLandmarks[7].y.toFixed(3)})` : 'null'
-            });
-        }
-        
-        
-        // After画像の分析（キャッシュがあれば再利用）
-        const afterSrc = afterImage.src;
-        if (afterImageSrc === afterSrc && afterPose) {
-            console.log('✅ After画像のキャッシュを使用');
-        } else {
-            showStatus('After画像を分析中... (2/2)', 'analyzing');
-            
-            // 元画像を保存（高解像度エクスポート用）
-            afterOriginalImage = afterImage;
-            console.log('💾 After元画像を保存:', afterImage.width, 'x', afterImage.height);
-            
-            afterPose = await detectPose(afterImage);
-            afterImageSrc = afterSrc;  // キャッシュキーを保存
-            
-            if (!afterPose || !afterPose.poseLandmarks) {
-                throw new Error('After画像から姿勢を検出できませんでした。\n人物が正面または横向きで全身が写っているか確認してください。');
-            }
-            
-            console.log('✅ After画像の分析完了:', {
-                imageId: afterPose._imageId,
-                landmarkCount: afterPose.poseLandmarks.length,
-                ear: afterPose.poseLandmarks[7] ? `(${afterPose.poseLandmarks[7].x.toFixed(3)}, ${afterPose.poseLandmarks[7].y.toFixed(3)})` : 'null'
-            });
-        }
-        
-        
-        // 結果を表示
-        showStatus('分析完了！結果を表示しています', 'success');
+        if (!pose) pose = createPoseEngine();
+        const cachedBefore = beforeImageSrc === images.before.src ? beforePose : null;
+        const cachedAfter = afterImageSrc === images.after.src ? afterPose : null;
+        const nextBefore = cachedBefore || await analyzeCapture(images.before, 'Before', 1);
+        const nextAfter = cachedAfter || await analyzeCapture(images.after, 'After', 2);
+
+        if (images.before !== beforeImage || images.after !== afterImage) return;
+        beforePose = nextBefore;
+        afterPose = nextAfter;
+        beforeImageSrc = images.before.src;
+        afterImageSrc = images.after.src;
+        beforeOriginalImage = images.before;
+        afterOriginalImage = images.after;
         displayResults();
-        
-        // 設定パネル、データ管理、エクスポートセクションを表示
-        const displaySettings = document.getElementById('displaySettings');
-        const dataManagementSection = document.getElementById('dataManagementSection');
-        const exportSection = document.getElementById('exportSection');
-        if (displaySettings) displaySettings.style.display = 'block';
-        if (dataManagementSection) dataManagementSection.style.display = 'block';
-        if (exportSection) exportSection.style.display = 'block';
-        
+        updateCaptureQuality();
+        for (const id of ['displaySettings', 'dataManagementSection', 'exportSection']) {
+            document.getElementById(id).style.display = 'block';
+        }
+        showStatus('分析が完了しました', 'success');
     } catch (error) {
-        console.error('❌ 姿勢分析エラー:', error);
-        showStatus('分析エラー', 'error');
-        showToast(error.message || '姿勢の分析中にエラーが発生しました', 'error');
+        const engine = pose;
+        pose = null;
+        if (engine) Promise.resolve().then(() => engine.close()).catch(() => {});
+        if (images.before !== beforeImage || images.after !== afterImage) return;
+        showStatus(error.message || '分析中にエラーが発生しました。もう一度お試しください。', 'error');
+    } finally {
+        setAnalysisBusy(false);
     }
 }
 
-function detectPose(image) {
-    return new Promise((resolve, reject) => {
-        
-        // 画像をリサイズ（大きすぎる画像はMediaPipeで処理できない）
-        const maxSize = 1280;
-        let width = image.width;
-        let height = image.height;
-        
-        if (width > maxSize || height > maxSize) {
-            const ratio = Math.min(maxSize / width, maxSize / height);
-            width = Math.floor(width * ratio);
-            height = Math.floor(height * ratio);
-            console.log('📏 画像リサイズ:', `${image.width}x${image.height} → ${width}x${height}`);
-        }
-        
-        // Canvasに画像を描画（リサイズ後のサイズ）
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(image, 0, 0, width, height);
-        
-        // 画像の一意な識別子を生成（同じ画像かどうかを判定するため）
-        const imageId = `${Date.now()}_${Math.random()}`;
-        
-        // タイムアウト設定（10秒）
-        const timeout = setTimeout(() => {
-            isResolved = true;
-            reject(new Error('姿勢検出がタイムアウトしました（10秒）'));
-        }, 10000);
-        
-        // 処理が完了したかどうかのフラグ
-        let isResolved = false;
-        
-        // 現在処理中の画像IDをグローバルに記録
-        const currentImageId = imageId;
-        
-        // MediaPipe Poseで検出
-        const onResultsHandler = (results) => {
-            // 既に処理済みなら無視（非同期コールバックの重複呼び出しを防ぐ）
-            if (isResolved) {
-                console.log('⚠️ 既に処理済みのため、この結果を無視します (imageId:', currentImageId, ')');
-                return;
-            }
-            
-            clearTimeout(timeout);
-            isResolved = true;
-            
-            console.log('📦 MediaPipe結果受信 (imageId:', currentImageId, '):', {
-                poseLandmarks: results.poseLandmarks ? results.poseLandmarks.length : 0,
-                poseWorldLandmarks: results.poseWorldLandmarks ? 'あり' : 'なし',
-                ear7: results.poseLandmarks && results.poseLandmarks[7] ? 
-                      `(${results.poseLandmarks[7].x.toFixed(3)}, ${results.poseLandmarks[7].y.toFixed(3)})` : 'null',
-                shoulder11: results.poseLandmarks && results.poseLandmarks[11] ? 
-                           `(${results.poseLandmarks[11].x.toFixed(3)}, ${results.poseLandmarks[11].y.toFixed(3)})` : 'null'
-            });
-            
-            if (!results.poseLandmarks || results.poseLandmarks.length === 0) {
-                reject(new Error('姿勢を検出できませんでした。\n人物が正面または横向きで全身が写っているか確認してください。'));
-            } else {
-                // 結果に画像IDを追加（デバッグ用）
-                results._imageId = currentImageId;
-                // ランドマークをディープコピー（参照の共有を防ぐ）
-                results.poseLandmarks = JSON.parse(JSON.stringify(results.poseLandmarks));
-                resolve(results);
-            }
-        };
-        
-        // onResultsを設定してから送信
-        pose.onResults(onResultsHandler);
-        
-        pose.send({ image: canvas }).catch((error) => {
-            if (!isResolved) {
-                clearTimeout(timeout);
-                isResolved = true;
-                console.error('❌ MediaPipe Pose送信エラー:', error);
-                reject(error);
-            }
-        });
+async function analyzeCapture(image, label, index) {
+    showStatus(label + 'の写真を分析中 (' + index + '/2)', 'analyzing');
+    let result;
+    try {
+        result = await detectPose(image, pose);
+    } catch (_) {
+        throw new Error(label + 'の分析を開始できないか、途中で止まりました。接続と画像を確認し、もう一度お試しください。');
+    }
+    if (!result) {
+        throw new Error(label + 'の写真から人物を検出できません。明るい場所で、必要な部位が写った写真をお使いください。');
+    }
+    return result;
+}
+
+async function detectPose(image, engine) {
+    const naturalWidth = image.naturalWidth || image.width;
+    const naturalHeight = image.naturalHeight || image.height;
+    const ratio = Math.min(1, 1280 / Math.max(naturalWidth, naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(naturalHeight * ratio));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('画像を処理できません。');
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+    let timeout;
+    const deadline = new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('分析がタイムアウトしました。')), 25000);
     });
+    const inference = async () => {
+        await engine.initialize();
+        // 静止画ごとに前のフレームの追跡状態を消す。
+        engine.reset();
+        const output = new Promise(resolve => { engine.onResults(resolve); });
+        const [result] = await Promise.all([output, engine.send({ image: canvas })]);
+        if (!result.poseLandmarks?.length) return null;
+        const automaticLandmarks = result.poseLandmarks.map(point => ({ ...point }));
+        return { poseLandmarks: automaticLandmarks.map(point => ({ ...point })), automaticLandmarks };
+    };
+    try {
+        return await Promise.race([inference(), deadline]);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function captureQualityMessages(before, after, plane, side, cervical) {
+    const messages = [];
+    const left = side === 'left';
+    const groups = [
+        { name: '顔', indexes: plane === 'frontal' ? [0] : (left ? [2, 7] : [5, 8]) },
+        { name: '肩', indexes: plane === 'frontal' ? [11, 12] : [left ? 11 : 12] }
+    ];
+    if (plane === 'frontal' || !cervical) {
+        groups.push({ name: '腰', indexes: plane === 'frontal' ? [23, 24] : [left ? 23 : 24] });
+    }
+    if (plane === 'sagittal' && !cervical) {
+        groups.push({ name: '膝・足首', indexes: left ? [25, 27] : [26, 28] });
+    }
+    const label = (name, points) => {
+        const uncertain = groups.filter(group => group.indexes.some(index => !isUsableLandmark(points[index])));
+        if (uncertain.length) messages.push(name + 'で' + uncertain.map(group => group.name).join('・') + 'を確認してください。撮り直すか、ランドマークを修正できます。');
+    };
+    label('Before', before);
+    label('After', after);
+
+    const span = points => {
+        const top = points[0];
+        const ankle = [points[27], points[28]].filter(isUsableLandmark).sort((a, b) => b.y - a.y)[0];
+        return isUsableLandmark(top) && ankle ? ankle.y - top.y : 0;
+    };
+    const spans = [span(before), span(after)];
+    if (!cervical && spans.every(value => value > 0.15) && Math.min(...spans) / Math.max(...spans) < 0.8) {
+        messages.push('写真内で人物の大きさが異なります。距離とトリミングをそろえてください。');
+    }
+    if (plane === 'sagittal') {
+        const direction = points => {
+            const nose = points[0];
+            const ear = points[left ? 7 : 8];
+            if (!isUsableLandmark(nose) || !isUsableLandmark(ear)) return 0;
+            const dx = nose.x - ear.x;
+            return Math.abs(dx) >= 0.025 ? Math.sign(dx) : 0;
+        };
+        if (direction(before) * direction(after) === -1) messages.push('BeforeとAfterで顔の向きが異なって見えます。同じ側面の写真を選んでください。');
+    }
+    return messages;
+}
+
+function updateCaptureQuality() {
+    const panel = document.getElementById('captureQuality');
+    const list = document.getElementById('captureQualityMessages');
+    if (!panel || !list) return;
+    const warnings = beforePose?.poseLandmarks && afterPose?.poseLandmarks
+        ? captureQualityMessages(beforePose.poseLandmarks, afterPose.poseLandmarks, selectedPlane, facingSide, cervicalModeEnabled)
+        : [];
+    list.replaceChildren(...warnings.map(warning => {
+        const item = document.createElement('li');
+        item.textContent = warning;
+        return item;
+    }));
+    panel.hidden = !warnings.length;
 }
 
 function displayResults() {

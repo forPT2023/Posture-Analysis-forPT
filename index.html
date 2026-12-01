@@ -3,13 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Updated: 2026-03-18 -->
-    <title>姿勢分析アプリ forPT - カメラガイド機能 v13.9.6</title>
-    
-    <!-- キャッシュ制御 -->
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
+    <title>姿勢分析アプリ forPT</title>
     
     <!-- PWAマニフェスト -->
     <link rel="manifest" href="manifest.json">
@@ -22,38 +16,47 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     
     <!-- スタイルシート -->
-    <link rel="stylesheet" href="css/style.css?v=13.5.0">
-    <link rel="stylesheet" href="css/camera-guide.css?v=13.5.0">
-    <link rel="stylesheet" href="css/image-crop.css?v=13.10.0">
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="libs/fontawesome/css/fontawesome.min.css">
+    <link rel="stylesheet" href="libs/fontawesome/css/solid.min.css">
+    <link rel="stylesheet" href="css/style.css?v=14.0.0">
+    <link rel="stylesheet" href="css/camera-guide.css?v=14.0.0">
+    <link rel="stylesheet" href="css/image-crop.css?v=14.0.0">
 </head>
 <body>
-    <!-- 初期化ローディング表示 -->
-    <div id="initLoadingOverlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.95); z-index: 10000; display: flex; align-items: center; justify-content: center; flex-direction: column;">
-        <div style="text-align: center;">
-            <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
-            <h2 style="color: #2196F3; margin-bottom: 10px;">姿勢分析アプリ forPT 起動中...</h2>
-            <p style="color: #666;">MediaPipeライブラリを読み込んでいます</p>
-            <div style="margin-top: 20px;">
-                <div style="width: 300px; height: 4px; background: #e0e0e0; border-radius: 2px; overflow: hidden;">
-                    <div id="loadingProgress" style="width: 0%; height: 100%; background: #2196F3; transition: width 0.3s;"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <div class="container">
         <!-- ヘッダー -->
         <header class="header">
             <h1><i class="fas fa-user-md"></i> 姿勢分析アプリ forPT</h1>
-            <p class="subtitle">ビフォーアフター比較で施術効果を可視化</p>
+            <p class="subtitle">2枚の写真で姿勢の変化を比較</p>
         </header>
+
+        <div class="app-update" id="appUpdate" hidden>
+            <span>更新版を利用できます。編集中の作業は先に保存してください。</span>
+            <button class="btn btn-secondary" id="applyAppUpdate" type="button">更新して開き直す</button>
+        </div>
 
         <!-- メインコンテンツ -->
         <div class="main-content">
             <!-- 左サイドバー：設定エリア -->
             <aside class="sidebar">
+                <section class="card project-start" aria-labelledby="projectStartTitle">
+                    <h2 class="card-title" id="projectStartTitle">姿勢比較をはじめる</h2>
+                    <div class="project-start-actions">
+                        <button class="btn btn-primary" id="newAnalysisBtn" type="button">新規分析</button>
+                        <button class="btn btn-secondary" id="loadDataBtn" type="button">保存済みを開く</button>
+                        <input type="file" id="loadDataInput" accept=".json,application/json" hidden>
+                        <button class="btn btn-secondary" id="sampleAnalysisBtn" type="button">サンプルで試す</button>
+                    </div>
+                    <p>写真はこの端末のブラウザ内で処理します。</p>
+                    <details class="offline-setup" id="offlineSetup" hidden>
+                        <summary>オフラインで使う</summary>
+                        <div class="offline-controls">
+                            <p>接続中に分析モデルを保存します（約22 MB）。</p>
+                            <button class="btn btn-secondary" id="prepareOfflineBtn" type="button" disabled>オフライン利用を準備</button>
+                            <p id="offlineStatus" role="status"></p>
+                        </div>
+                    </details>
+                </section>
                 <!-- 基本情報 -->
                 <div class="card">
                     <h2 class="card-title"><i class="fas fa-edit"></i> 基本情報</h2>
@@ -93,7 +96,7 @@
                             <div class="radio-content">
                                 <img src="images/sagittal_icon.jpeg" alt="矢状面" class="plane-icon">
                                 <span class="radio-label">矢状面（側面）</span>
-                                <small>横から撮影（頸部機能評価・前後姿勢分析）</small>
+                                <small>横から撮影（首や全身の姿勢を比較）</small>
                             </div>
                         </label>
                     </div>
@@ -124,7 +127,7 @@
                             <div class="radio-content">
                                 <div style="font-size: 2rem; margin-bottom: 8px;">🦴</div>
                                 <span class="radio-label">頸部専用評価</span>
-                                <small>頭部前方偏位・後屈可動域など</small>
+                                <small>頭部の位置や後屈姿勢を比較</small>
                             </div>
                         </label>
                     </div>
@@ -160,11 +163,10 @@
                         </div>
                         <label class="checkbox-label">
                             <input type="radio" name="cervicalMeasurement" id="enableROM" value="rom">
-                            <span>後屈可動域測定</span>
+                            <span>肩・耳・目の角度</span>
                         </label>
                         <div style="font-size: 0.75rem; color: #856404; margin-left: 24px; margin-top: 2px;">
-                            頸部伸展角度（1指標）<br>
-                            <strong>注意:</strong> Before/After共に最大後屈姿勢で撮影
+                            側面写真で、耳を頂点に肩と目を結ぶ線の角度を比べます。BeforeとAfterは同じ側から撮影してください。
                         </div>
                     </div>
                 </div>
@@ -297,7 +299,7 @@
                             <p style="font-size: 0.8rem; margin: 0; line-height: 1.5;">
                                 以下のオプションから測定したい項目を選択してください。<br>
                                 ✓ <strong>アライメント評価</strong>: 頭部の前方偏位を測定<br>
-                                ✓ <strong>後屈可動域測定</strong>: 頸部の伸展角度を測定
+                                <strong>肩・耳・目の角度</strong>：側面写真上の角度を比較
                             </p>
                         </div>
                         
@@ -377,7 +379,7 @@
                     <div class="preview-header">
                         <div class="preview-header-left">
                             <h2><i class="fas fa-eye"></i> プレビュー</h2>
-                            <div class="analysis-status" id="analysisStatus">
+                            <div class="analysis-status" id="analysisStatus" role="status" aria-atomic="true">
                                 <i class="fas fa-info-circle"></i>
                                 <span>画像をアップロードして分析を開始してください</span>
                             </div>
@@ -396,6 +398,11 @@
                                 <i class="fas fa-undo"></i>
                             </button>
                         </div>
+                    </div>
+
+                    <div class="capture-quality" id="captureQuality" hidden>
+                        <p>写真の確認</p>
+                        <ul id="captureQualityMessages"></ul>
                     </div>
                     
                     <div class="preview-wrapper" id="previewWrapper">
@@ -465,7 +472,7 @@
         </div>
     </div>
 
-    <!-- 必要なライブラリ（オフライン対応：ローカルホスト版） -->
+    <!-- ローカルの解析・出力ライブラリ -->
     <script src="/libs/mediapipe/pose.js"></script>
     <script src="/libs/mediapipe/camera_utils.js"></script>
     <script src="/libs/mediapipe/drawing_utils.js"></script>
@@ -473,43 +480,10 @@
     <script src="/libs/jspdf.umd.min.js"></script>
     
     <!-- メインスクリプト -->
-    <script src="js/camera-guide.js?v=13.10.0"></script>
-    <script src="js/landmark-editor.js?v=13.10.0"></script>
-    <script src="js/image-crop.js?v=13.10.0"></script>
-    <script src="js/main.js?v=13.10.0"></script>
-    
-    <!-- Service Worker登録: PWA完全対応（有効期限なし） -->
-    <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then(registration => {
-                        console.log('✅ Service Worker登録成功:', registration.scope);
-                        console.log('🎉 PWA完全対応: オフライン動作が有効になりました（有効期限なし）');
-                        
-                        // 更新チェック
-                        registration.addEventListener('updatefound', () => {
-                            const newWorker = registration.installing;
-                            console.log('🔄 新しいバージョンを検出しました');
-                            
-                            newWorker.addEventListener('statechange', () => {
-                                if (newWorker.state === 'activated') {
-                                    console.log('✨ 新しいバージョンがアクティブになりました');
-                                    // ユーザーに更新を通知（オプション）
-                                    if (confirm('新しいバージョンが利用可能です。ページを再読み込みしますか？')) {
-                                        window.location.reload();
-                                    }
-                                }
-                            });
-                        });
-                    })
-                    .catch(error => {
-                        console.log('❌ Service Worker登録失敗:', error);
-                    });
-            });
-        } else {
-            console.log('⚠️ このブラウザはService Workerに対応していません');
-        }
-    </script>
+    <script src="js/camera-guide.js?v=14.0.0"></script>
+    <script src="js/landmark-editor.js?v=14.0.0"></script>
+    <script src="js/image-crop.js?v=14.0.0"></script>
+    <script src="js/main.js?v=14.0.0"></script>
+    <script src="js/offline.js?v=14.0.0"></script>
 </body>
 </html>

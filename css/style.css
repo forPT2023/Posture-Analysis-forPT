@@ -1395,3 +1395,72 @@ input[type="range"]::-moz-range-thumb {
         min-width: 45px;
     }
 }
+
+.project-start .card-title {
+    margin-bottom: .75rem;
+}
+
+.project-start-actions {
+    display: grid;
+    gap: .5rem;
+}
+
+.project-start p,
+.offline-setup {
+    margin-top: .8rem;
+    font-size: .85rem;
+    color: #344250;
+}
+
+.offline-setup summary {
+    width: fit-content;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.offline-controls .btn {
+    margin-top: .5rem;
+}
+
+.app-update,
+.capture-quality {
+    border: 1px solid #d6b579;
+    border-radius: 8px;
+    background: #fffbeb;
+    color: #62451a;
+    padding: .75rem 1rem;
+    font-size: .9rem;
+}
+
+.app-update {
+    margin-bottom: 12px;
+}
+
+.app-update .btn {
+    width: auto;
+    margin: .25rem .5rem;
+}
+
+.capture-quality {
+    margin: .5rem 0 1rem;
+}
+
+.capture-quality p {
+    font-weight: 650;
+}
+
+.capture-quality ul {
+    padding-left: 1.25rem;
+}
+
+.analysis-status span {
+    white-space: pre-line;
+}
+
+button:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+.radio-card:has(input:focus-visible) {
+    outline: 3px solid #174c9b;
+    outline-offset: 3px;
+}
