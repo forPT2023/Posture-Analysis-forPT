@@ -1,135 +1,125 @@
-// Service Worker - Posture Analysis PWA (完全オフライン対応版)
-const CACHE_NAME = 'posture-analysis-v13.13.3-offline';
-
-const urlsToCache = [
-    '/',
-    '/index.html',
+const VERSION = '14.0.0';
+const CACHE_PREFIX = 'posture-analysis-';
+const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION;
+const MODEL_CACHE = CACHE_PREFIX + 'model-0.5.1675469404';
+const versionedAssets = [
     '/css/style.css',
     '/css/camera-guide.css',
-    '/css/image-crop.css',        // ✨ 追加（不足分）
-    '/js/main.js',
+    '/css/image-crop.css',
+    '/css/project-report.css',
     '/js/camera-guide.js',
     '/js/landmark-editor.js',
-    '/js/image-crop.js',           // ✨ 追加（不足分）
-    '/manifest.json',
-    '/icons/icon-192.png',
-    '/icons/icon-512.png',
-    '/icons/apple-touch-icon.png',
-    // ✨ ローカルライブラリ（オフライン対応）
-    '/libs/mediapipe/pose.js',
-    '/libs/mediapipe/camera_utils.js',
-    '/libs/mediapipe/drawing_utils.js',
-    '/libs/html2canvas.min.js',
-    '/libs/jspdf.umd.min.js',
+    '/js/image-crop.js',
+    '/js/main.js',
+    '/js/project-report.js',
+    '/js/offline.js'
+].map(path => path + '?v=' + VERSION);
+const shellAssets = ['/', '/manifest.json',
+    '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
+    '/images/frontal_icon.jpeg', '/images/sagittal_icon.jpeg', '/images/demo-posture.jpg',
+    '/libs/fontawesome/css/fontawesome.min.css', '/libs/fontawesome/css/solid.min.css',
+    '/libs/fontawesome/webfonts/fa-solid-900.woff2', '/libs/fontawesome/webfonts/fa-solid-900.ttf',
+    '/libs/mediapipe/pose.js', '/libs/mediapipe/camera_utils.js', '/libs/mediapipe/drawing_utils.js',
+    '/libs/html2canvas.min.js', '/libs/jspdf.umd.min.js', ...versionedAssets
 ];
+const modelAssets = [
+    'pose_web.binarypb',
+    'pose_landmark_full.tflite',
+    'pose_solution_packed_assets.data',
+    'pose_solution_packed_assets_loader.js',
+    'pose_solution_simd_wasm_bin.data',
+    'pose_solution_simd_wasm_bin.js',
+    'pose_solution_simd_wasm_bin.wasm',
+    'pose_solution_wasm_bin.js',
+    'pose_solution_wasm_bin.wasm'
+].map(file => '/libs/mediapipe/' + file);
 
-// インストール時
-self.addEventListener('install', (event) => {
-    console.log('✅ Service Worker: インストール中...');
-    self.skipWaiting(); // 即座にアクティブ化
-    
-    event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            console.log('✅ Service Worker: キャッシュ作成');
-            return cache.addAll(urlsToCache);
-        })
-    );
+self.addEventListener('install', event => {
+    event.waitUntil(caches.open(SHELL_CACHE).then(cache =>
+        cache.addAll(shellAssets.map(path => new Request(path, { cache: 'reload' })))
+    ));
 });
 
-// アクティベート時
-self.addEventListener('activate', (event) => {
-    console.log('✅ Service Worker: アクティベート中...');
-    event.waitUntil(
-        clients.claim().then(() => {
-            return caches.keys().then((cacheNames) => {
-                return Promise.all(
-                    cacheNames.map((cacheName) => {
-                        if (cacheName !== CACHE_NAME) {
-                            console.log('🗑️ 古いキャッシュ削除:', cacheName);
-                            return caches.delete(cacheName);
-                        }
-                    })
-                );
-            });
-        })
-    );
-});
-
-// フェッチ時
-self.addEventListener('fetch', (event) => {
-    event.respondWith(
-        (async () => {
-            const url = new URL(event.request.url);
-            
-            // 外部CDN（MediaPipe等）は常にネットワーク優先
-            if (url.origin !== self.location.origin) {
-                try {
-                    const response = await fetch(event.request);
-                    return response;
-                } catch (error) {
-                    console.log('🌐 外部リソース取得失敗（オフライン）:', url.href);
-                    return new Response('オフライン: 外部リソースを取得できません', { status: 503 });
-                }
+self.addEventListener('activate', event => {
+    event.waitUntil((async () => {
+        for (const name of await caches.keys()) {
+            if (name.startsWith(CACHE_PREFIX) && name !== SHELL_CACHE && name !== MODEL_CACHE) {
+                await caches.delete(name);
             }
-            
-            // 自サイトのリソース: Cache First戦略
-            try {
-                // まずキャッシュを確認
-                const cachedResponse = await caches.match(event.request);
-                if (cachedResponse) {
-                    console.log('💾 キャッシュから取得:', url.pathname);
-                    
-                    // バックグラウンドでキャッシュを更新
-                    fetch(event.request).then(response => {
-                        const responseClone = response.clone();
-                        caches.open(CACHE_NAME).then(cache => {
-                            cache.put(event.request, responseClone);
-                        });
-                    }).catch(() => {
-                        // ネットワークエラーは無視（キャッシュを使用中）
-                    });
-                    
-                    return cachedResponse;
-                }
-                
-                // キャッシュにない場合はネットワークから取得
-                console.log('🌐 ネットワークから取得:', url.pathname);
-                const response = await fetch(event.request);
-                
-                // 成功したらキャッシュに保存
-                const responseClone = response.clone();
-                const cache = await caches.open(CACHE_NAME);
-                cache.put(event.request, responseClone);
-                
-                return response;
-            } catch (error) {
-                // ネットワークもキャッシュも失敗
-                console.log('❌ 取得失敗（オフライン）:', url.pathname);
-                
-                // HTMLリクエストの場合はオフラインページを返す
-                if (event.request.destination === 'document') {
-                    return caches.match('/index.html');
-                }
-                
-                return new Response('オフラインです', { status: 503 });
-            }
-        })()
-    );
+        }
+        await self.clients.claim();
+    })());
 });
 
-// オンライン/オフライン状態の監視
-self.addEventListener('message', (event) => {
-    if (event.data && event.data.type === 'SKIP_WAITING') {
-        self.skipWaiting();
+// A navigation uses the latest release online and the installed shell offline.
+async function navigationResponse(request) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+        const response = await fetch(request, { signal: controller.signal });
+        if (response.ok) return response;
+    } catch (_) {
+        // Serve the installed shell if the network cannot be reached.
+    } finally {
+        clearTimeout(timer);
     }
-});
+    return (await (await caches.open(SHELL_CACHE)).match('/')) ||
+        new Response('オフラインです。接続できるときにページを開いてください。', {
+            status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+}
 
-// バックグラウンド同期（将来の拡張用）
-self.addEventListener('sync', (event) => {
-    if (event.tag === 'sync-data') {
-        console.log('🔄 バックグラウンド同期開始');
-        // 将来的にデータ同期機能を追加可能
+async function assetResponse(request, cacheName) {
+    const cache = await caches.open(cacheName);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response.ok && response.status === 200) {
+        try {
+            await cache.put(request, response.clone());
+        } catch (_) {
+            // Quota failure should not interrupt an online analysis.
+        }
     }
+    return response;
+}
+
+self.addEventListener('fetch', event => {
+    const { request } = event;
+    const url = new URL(request.url);
+    if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+    if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
+        event.respondWith(navigationResponse(request));
+        return;
+    }
+    const key = url.pathname + url.search;
+    if (shellAssets.includes(key)) event.respondWith(assetResponse(request, SHELL_CACHE));
+    if (modelAssets.includes(key)) event.respondWith(assetResponse(request, MODEL_CACHE));
 });
 
-console.log('🎉 Service Worker v13.13.3-offline 読み込み完了（完全オフライン対応）');
+async function missingModelAssets(cache) {
+    const status = await Promise.all(modelAssets.map(async path => ({
+        path, present: Boolean(await cache.match(path))
+    })));
+    return status.filter(asset => !asset.present).map(asset => asset.path);
+}
+
+self.addEventListener('message', event => {
+    const message = event.data?.type;
+    if (message === 'SKIP_WAITING') {
+        event.waitUntil(self.skipWaiting());
+        return;
+    }
+    const port = event.ports[0];
+    if (!port || !['OFFLINE_STATUS', 'PREPARE_OFFLINE'].includes(message)) return;
+    event.waitUntil((async () => {
+        try {
+            const cache = await caches.open(MODEL_CACHE);
+            const missing = await missingModelAssets(cache);
+            if (message === 'PREPARE_OFFLINE' && missing.length) await cache.addAll(missing);
+            port.postMessage({ ready: (await missingModelAssets(cache)).length === 0 });
+        } catch (_) {
+            port.postMessage({ ready: false, failed: true });
+        }
+    })());
+});

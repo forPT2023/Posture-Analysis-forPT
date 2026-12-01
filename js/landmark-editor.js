@@ -1,333 +1,311 @@
-// ==================== ランドマーク編集機能（デバッグ強化版） ====================
+// ランドマークの手動調整
+const LANDMARK_NAMES = {
+    0: '鼻', 2: '左目', 5: '右目', 7: '左耳', 8: '右耳',
+    11: '左肩', 12: '右肩', 23: '左股関節', 24: '右股関節',
+    25: '左膝', 26: '右膝', 27: '左足首', 28: '右足首',
+    29: '左かかと', 30: '右かかと', 31: '左つま先', 32: '右つま先'
+};
+
+let selectedLandmarkIndex = -1;
+let landmarkEditorOpener = null;
+
+function copyLandmarks(landmarks) {
+    return landmarks.map(point => point ? { ...point } : point);
+}
 
 function openLandmarkEditor() {
-    if (!beforePose || !afterPose) {
-        alert('まず画像を分析してください');
+    if (!beforePose?.poseLandmarks || !afterPose?.poseLandmarks) return;
+    const modal = document.getElementById('landmarkEditorModal');
+    if (!modal || modal.classList.contains('show')) return;
+
+    landmarkEditorOpener = document.activeElement;
+    originalLandmarks = {
+        before: copyLandmarks(beforePose.automaticLandmarks || beforePose.poseLandmarks),
+        after: copyLandmarks(afterPose.automaticLandmarks || afterPose.poseLandmarks)
+    };
+    editingLandmarks = {
+        before: copyLandmarks(beforePose.poseLandmarks),
+        after: copyLandmarks(afterPose.poseLandmarks)
+    };
+
+    const resetButton = document.getElementById('landmarkEditorReset');
+    if (resetButton) {
+        resetButton.textContent = beforePose.automaticLandmarks && afterPose.automaticLandmarks
+            ? '自動検出に戻す' : '今回の編集前に戻す';
+    }
+
+    modal.classList.add('show');
+    selectLandmarkEditorTab('before');
+    document.getElementById('landmarkEditorClose')?.focus();
+}
+
+function getVisibleLandmarks() {
+    if (selectedPlane === 'frontal') return [0, 2, 5, 7, 8, 11, 12, 23, 24];
+    if (cervicalModeEnabled) return getMeasurementLandmarkIndices();
+    return facingSide === 'right' ? [0, 8, 12, 24, 26, 28, 30, 32] : [0, 7, 11, 23, 25, 27, 29, 31];
+}
+
+function getEditorPoint(landmark, width, height) {
+    if (!landmark || !Number.isFinite(landmark.x) || !Number.isFinite(landmark.y)) return null;
+
+    // Keep uncertain points just inside the canvas so they can be selected.
+    return {
+        x: Math.max(0, Math.min(1, landmark.x)) * width,
+        y: Math.max(0, Math.min(1, landmark.y)) * height
+    };
+}
+
+function selectLandmarkEditorTab(tab) {
+    editingTab = tab;
+    selectedLandmarkIndex = -1;
+
+    const modal = document.getElementById('landmarkEditorModal');
+    modal.querySelectorAll('.tab-btn').forEach(button => {
+        const active = button.dataset.target === tab;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    });
+
+    populateLandmarkSelector();
+    drawLandmarkEditor();
+}
+
+function populateLandmarkSelector() {
+    const selector = document.getElementById('landmarkPoint');
+    const landmarks = editingLandmarks?.[editingTab];
+    if (!selector || !landmarks) return;
+
+    const options = getVisibleLandmarks()
+        .filter(index => getEditorPoint(landmarks[index], 1, 1))
+        .map(index => {
+            const option = document.createElement('option');
+            option.value = index;
+            option.textContent = LANDMARK_NAMES[index];
+            return option;
+        });
+    selector.replaceChildren(...options);
+    selector.disabled = options.length === 0;
+    if (!options.some(option => Number(option.value) === selectedLandmarkIndex)) {
+        selectedLandmarkIndex = options.length ? Number(options[0].value) : -1;
+    }
+    selector.value = String(selectedLandmarkIndex);
+    describeLandmarkSelection();
+}
+
+function describeLandmarkSelection() {
+    const name = LANDMARK_NAMES[selectedLandmarkIndex];
+    const info = document.getElementById('landmarkInfo');
+    if (!info) return;
+
+    if (!name) {
+        info.textContent = '調整できる点がありません。写真を撮り直してください。';
         return;
     }
-    
-    // オリジナルのランドマークをバックアップ
-    originalLandmarks = {
-        before: JSON.parse(JSON.stringify(beforePose.poseLandmarks)),
-        after: JSON.parse(JSON.stringify(afterPose.poseLandmarks))
-    };
-    
-    // 編集用にコピー
-    editingLandmarks = {
-        before: JSON.parse(JSON.stringify(beforePose.poseLandmarks)),
-        after: JSON.parse(JSON.stringify(afterPose.poseLandmarks))
-    };
-    
-    const modal = document.getElementById('landmarkEditorModal');
-    editingTab = 'before';
-    
-    // タブをリセット
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.classList.remove('active');
-        if (btn.dataset.target === 'before') {
-            btn.classList.add('active');
-        }
-    });
-    
-    // 初期描画
-    drawLandmarkEditor();
-    
-    // モーダルを表示
-    modal.classList.add('show');
-    
-    console.log('🎨 ランドマークエディター起動');
+
+    const point = editingLandmarks?.[editingTab]?.[selectedLandmarkIndex];
+    const status = point?.manuallyAdjusted ? '手動調整済み'
+        : isUsableLandmark(point) ? '自動検出' : '検出が不確か';
+    info.textContent = `${name}（${status}）。見えない部位は撮り直してください。`;
 }
 
 function drawLandmarkEditor() {
     const canvas = document.getElementById('landmarkCanvas');
-    if (!canvas) return;
-    
-    const ctx = canvas.getContext('2d');
     const image = editingTab === 'before' ? beforeImage : afterImage;
-    const landmarks = editingLandmarks[editingTab];
-    
-    if (!image || !landmarks) return;
-    
-    // キャンバスサイズを画像のアスペクト比に合わせて設定
-    const maxSize = 700;  // 最大サイズを700pxに拡大
-    let width = image.width;
-    let height = image.height;
-    
-    // アスペクト比を維持してリサイズ
-    if (width > maxSize || height > maxSize) {
-        const ratio = Math.min(maxSize / width, maxSize / height);
-        width = Math.floor(width * ratio);
-        height = Math.floor(height * ratio);
-    }
-    
+    const landmarks = editingLandmarks?.[editingTab];
+    if (!canvas || !image || !landmarks) return;
+
+    const imageWidth = image.naturalWidth || image.width;
+    const imageHeight = image.naturalHeight || image.height;
+    const ratio = Math.min(1, 700 / Math.max(imageWidth, imageHeight));
+    const width = Math.max(1, Math.floor(imageWidth * ratio));
+    const height = Math.max(1, Math.floor(imageHeight * ratio));
     canvas.width = width;
     canvas.height = height;
-    
-    console.log(`📐 キャンバスサイズ: ${width}x${height}px, オリジナル: ${image.width}x${image.height}px`);
-    
-    // 画像を描画
-    ctx.drawImage(image, 0, 0, width, height);
-    
-    // 表示対象のランドマークインデックス
-    const visibleLandmarks = getVisibleLandmarks();
-    
-    console.log(`👁️ 表示するランドマーク: ${visibleLandmarks.join(', ')}`);
-    
-    // ランドマークを描画
-    visibleLandmarks.forEach(index => {
-        const landmark = landmarks[index];
-        if (!landmark) return;
-        
-        const x = landmark.x * width;
-        const y = landmark.y * height;
-        
-        // ランドマークの円（大きく）
-        ctx.beginPath();
-        ctx.arc(x, y, 15, 0, 2 * Math.PI);  // 15pxに拡大
-        ctx.fillStyle = 'rgba(255, 215, 0, 0.7)';  // ゴールド色
-        ctx.fill();
-        ctx.strokeStyle = '#FF0000';  // 赤い枠
-        ctx.lineWidth = 4;  // 太い枠
-        ctx.stroke();
-        
-        // ランドマーク番号（白背景付き）
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-        ctx.fillRect(x - 12, y - 18, 24, 20);
-        
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 14px Arial';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(index, x, y - 8);
-    });
-}
 
-function getVisibleLandmarks() {
-    // drawReferencePlane関数で使用されるランドマークのみ
-    if (selectedPlane === 'frontal') {
-        // 前面: 両肩、両腰、鼻、両目、両耳
-        return [0, 2, 5, 7, 8, 11, 12, 23, 24];
-    } else {
-        // 側面: 左側 or 右側
-        const leftShoulder = beforePose?.poseLandmarks?.[11];
-        const rightShoulder = beforePose?.poseLandmarks?.[12];
-        
-        if (leftShoulder && rightShoulder && leftShoulder.z < rightShoulder.z) {
-            // 左側が前
-            return [0, 7, 11, 23, 25, 27, 29, 31];
-        } else {
-            // 右側が前
-            return [0, 8, 12, 24, 26, 28, 30, 32];
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(image, 0, 0, width, height);
+
+    const indices = getVisibleLandmarks();
+    // Draw the selected marker last so overlap does not hide it.
+    const drawOrder = indices.filter(index => index !== selectedLandmarkIndex);
+    if (indices.includes(selectedLandmarkIndex)) drawOrder.push(selectedLandmarkIndex);
+    for (const index of drawOrder) {
+        const point = getEditorPoint(landmarks[index], width, height);
+        if (!point) continue;
+
+        const { x, y } = point;
+        const usable = isUsableLandmark(landmarks[index]);
+        const selected = index === selectedLandmarkIndex;
+        ctx.beginPath();
+        ctx.arc(x, y, selected ? 12 : 8, 0, 2 * Math.PI);
+        ctx.fillStyle = usable ? '#dff4ff' : '#fff2d8';
+        ctx.fill();
+        ctx.strokeStyle = selected ? '#0866b1' : usable ? '#24536c' : '#a34f00';
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.stroke();
+        if (!usable) {
+            ctx.fillStyle = '#783600';
+            ctx.font = 'bold 12px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('?', x, y);
         }
     }
+}
+
+function moveSelectedLandmark(x, y, canvas) {
+    const point = editingLandmarks?.[editingTab]?.[selectedLandmarkIndex];
+    if (!point) return;
+
+    const nextX = Math.max(0, Math.min(1, x / canvas.width));
+    const nextY = Math.max(0, Math.min(1, y / canvas.height));
+    if (Math.abs(point.x - nextX) < 1e-6 && Math.abs(point.y - nextY) < 1e-6) return;
+
+    point.x = nextX;
+    point.y = nextY;
+    point.manuallyAdjusted = true;
+    describeLandmarkSelection();
+    drawLandmarkEditor();
 }
 
 function setupLandmarkDrag(canvas) {
-    const getEventPos = (e) => {
+    let drag = null;
+    const eventPoint = (event, rect = canvas.getBoundingClientRect()) => ({
+        x: (event.clientX - rect.left) * canvas.width / rect.width,
+        y: (event.clientY - rect.top) * canvas.height / rect.height
+    });
+
+    canvas.addEventListener('pointerdown', event => {
+        if (drag || !event.isPrimary || event.button !== 0) return;
+        const landmarks = editingLandmarks?.[editingTab];
+        if (!landmarks) return;
+
         const rect = canvas.getBoundingClientRect();
-        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-        
-        // キャンバスの実サイズとCSS表示サイズの比率を計算
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
-        
-        const canvasX = (clientX - rect.left) * scaleX;
-        const canvasY = (clientY - rect.top) * scaleY;
-        
-        // デバッグ出力
-        console.log(`🖱️ クリック位置: 
-            スクリーン: (${Math.round(clientX)}, ${Math.round(clientY)})
-            rect.left/top: (${Math.round(rect.left)}, ${Math.round(rect.top)})
-            相対位置: (${Math.round(clientX - rect.left)}, ${Math.round(clientY - rect.top)})
-            スケール: (${scaleX.toFixed(2)}, ${scaleY.toFixed(2)})
-            キャンバス座標: (${Math.round(canvasX)}, ${Math.round(canvasY)})`);
-        
-        return {
-            x: canvasX,
-            y: canvasY
-        };
-    };
-    
-    const findNearestLandmark = (x, y) => {
-        const landmarks = editingLandmarks[editingTab];
-        const visibleLandmarks = getVisibleLandmarks();
-        const threshold = 40; // 判定範囲を40pxに拡大
-        
+        if (!rect.width || !rect.height) return;
+        const { x, y } = eventPoint(event, rect);
         let nearest = -1;
-        let minDist = threshold;
-        
-        console.log(`🔍 最寄りランドマーク検索: (${Math.round(x)}, ${Math.round(y)})`);
-        
-        visibleLandmarks.forEach(index => {
-            const landmark = landmarks[index];
-            if (!landmark) return;
-            
-            const lx = landmark.x * canvas.width;
-            const ly = landmark.y * canvas.height;
-            const dist = Math.sqrt((x - lx) ** 2 + (y - ly) ** 2);
-            
-            console.log(`  ランドマーク ${index}: (${Math.round(lx)}, ${Math.round(ly)}) 距離: ${Math.round(dist)}px`);
-            
-            if (dist < minDist) {
-                minDist = dist;
+        let minimum = 24;
+        for (const index of getVisibleLandmarks()) {
+            const point = getEditorPoint(landmarks[index], canvas.width, canvas.height);
+            if (!point) continue;
+
+            const distance = Math.hypot((x - point.x) * rect.width / canvas.width, (y - point.y) * rect.height / canvas.height);
+            if (distance < minimum) {
+                minimum = distance;
                 nearest = index;
             }
+        }
+        if (nearest < 0) return;
+
+        selectedLandmarkIndex = nearest;
+        const selector = document.getElementById('landmarkPoint');
+        if (selector) selector.value = String(nearest);
+        const point = getEditorPoint(landmarks[nearest], canvas.width, canvas.height);
+        drag = { id: event.pointerId, tab: editingTab, index: nearest, x: x - point.x, y: y - point.y };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.focus();
+        event.preventDefault();
+        describeLandmarkSelection();
+        drawLandmarkEditor();
+    });
+
+    canvas.addEventListener('pointermove', event => {
+        if (drag?.id !== event.pointerId || drag.tab !== editingTab || drag.index !== selectedLandmarkIndex) return;
+        const { x, y } = eventPoint(event);
+        moveSelectedLandmark(x - drag.x, y - drag.y, canvas);
+    });
+
+    for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        canvas.addEventListener(eventName, event => {
+            if (drag?.id === event.pointerId) drag = null;
         });
-        
-        if (nearest >= 0) {
-            console.log(`✅ 選択: ランドマーク ${nearest} (距離: ${Math.round(minDist)}px)`);
-        } else {
-            console.log(`❌ 範囲内にランドマークなし (閾値: ${threshold}px)`);
-        }
-        
-        return nearest;
-    };
-    
-    const onStart = (e) => {
-        const pos = getEventPos(e);
-        draggedLandmarkIndex = findNearestLandmark(pos.x, pos.y);
-        
-        if (draggedLandmarkIndex >= 0) {
-            isDraggingLandmark = true;
-            canvas.style.cursor = 'grabbing';
-            console.log(`🖐️ ドラッグ開始: ランドマーク ${draggedLandmarkIndex}`);
-            e.preventDefault();
-        }
-    };
-    
-    const onMove = (e) => {
-        if (!isDraggingLandmark) {
-            const pos = getEventPos(e);
-            const nearest = findNearestLandmark(pos.x, pos.y);
-            canvas.style.cursor = nearest >= 0 ? 'pointer' : 'default';
-            return;
-        }
-        
-        const pos = getEventPos(e);
-        const landmarks = editingLandmarks[editingTab];
-        
-        if (landmarks[draggedLandmarkIndex]) {
-            // キャンバス座標を正規化座標に変換
-            const normalizedX = pos.x / canvas.width;
-            const normalizedY = pos.y / canvas.height;
-            
-            // 範囲チェック（0〜1の範囲内）
-            landmarks[draggedLandmarkIndex].x = Math.max(0, Math.min(1, normalizedX));
-            landmarks[draggedLandmarkIndex].y = Math.max(0, Math.min(1, normalizedY));
-            
-            drawLandmarkEditor();
-            
-            // 情報を更新
-            const landmarkInfo = document.getElementById('landmarkInfo');
-            if (landmarkInfo) {
-                landmarkInfo.textContent = `ランドマーク ${draggedLandmarkIndex} を調整中... (${Math.round(pos.x)}, ${Math.round(pos.y)})`;
-            }
-        }
-        
-        e.preventDefault();
-    };
-    
-    const onEnd = () => {
-        if (isDraggingLandmark) {
-            isDraggingLandmark = false;
-            canvas.style.cursor = 'default';
-            console.log(`🏁 ドラッグ終了: ランドマーク ${draggedLandmarkIndex}`);
-            
-            const landmarkInfo = document.getElementById('landmarkInfo');
-            if (landmarkInfo) {
-                landmarkInfo.textContent = 'マーカーをドラッグして位置を調整できます';
-            }
-        }
-        draggedLandmarkIndex = -1;
-    };
-    
-    canvas.addEventListener('mousedown', onStart);
-    canvas.addEventListener('mousemove', onMove);
-    canvas.addEventListener('mouseup', onEnd);
-    canvas.addEventListener('mouseleave', onEnd);
-    
-    canvas.addEventListener('touchstart', onStart, {passive: false});
-    canvas.addEventListener('touchmove', onMove, {passive: false});
-    canvas.addEventListener('touchend', onEnd);
+    }
+
+    canvas.addEventListener('keydown', event => {
+        const point = getEditorPoint(editingLandmarks?.[editingTab]?.[selectedLandmarkIndex], canvas.width, canvas.height);
+        if (!point) return;
+
+        const offsets = { ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1] };
+        const offset = offsets[event.key];
+        if (!offset) return;
+
+        const step = event.shiftKey ? 5 : 1;
+        moveSelectedLandmark(point.x + offset[0] * step, point.y + offset[1] * step, canvas);
+        event.preventDefault();
+    });
 }
 
-// イベントリスナー設定
-document.addEventListener('DOMContentLoaded', function() {
-    
-    // ランドマーク編集ボタン
-    const editLandmarksBtn = document.getElementById('editLandmarksBtn');
-    if (editLandmarksBtn) {
-        editLandmarksBtn.addEventListener('click', openLandmarkEditor);
-    }
-    
-    // タブ切り替え
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            editingTab = btn.dataset.target;
-            console.log(`🔄 タブ切り替え: ${editingTab}`);
-            drawLandmarkEditor();
-        });
-    });
-    
-    // キャンバスのドラッグ設定
-    const landmarkCanvas = document.getElementById('landmarkCanvas');
-    if (landmarkCanvas) {
-        setupLandmarkDrag(landmarkCanvas);
-    }
-    
-    // リセットボタン
-    const resetBtn = document.getElementById('landmarkEditorReset');
-    if (resetBtn) {
-        resetBtn.addEventListener('click', () => {
-            if (originalLandmarks) {
-                editingLandmarks = {
-                    before: JSON.parse(JSON.stringify(originalLandmarks.before)),
-                    after: JSON.parse(JSON.stringify(originalLandmarks.after))
-                };
-                drawLandmarkEditor();
-                console.log('♻️ ランドマークを自動検出に戻しました');
-            }
-        });
-    }
-    
-    // 適用ボタン
-    const applyBtn = document.getElementById('landmarkEditorApply');
-    if (applyBtn) {
-        applyBtn.addEventListener('click', () => {
-            applyLandmarkEdits();
-            closeLandmarkEditor();
-        });
-    }
-    
-    // 閉じるボタン
-    const closeBtn = document.getElementById('landmarkEditorClose');
-    if (closeBtn) {
-        closeBtn.addEventListener('click', closeLandmarkEditor);
-    }
-});
-
 function applyLandmarkEdits() {
-    if (!editingLandmarks) return;
-    
-    // 編集したランドマークを適用
+    if (!editingLandmarks || !beforePose || !afterPose) return;
     beforePose.poseLandmarks = editingLandmarks.before;
     afterPose.poseLandmarks = editingLandmarks.after;
-    
-    console.log('✅ ランドマークの調整を適用しました');
-    
-    // 結果を再表示
     displayResults();
 }
 
 function closeLandmarkEditor() {
     const modal = document.getElementById('landmarkEditorModal');
+    if (!modal) return;
     modal.classList.remove('show');
     editingLandmarks = null;
     originalLandmarks = null;
-    isDraggingLandmark = false;
-    draggedLandmarkIndex = -1;
-    console.log('🚪 ランドマークエディター閉じました');
+    selectedLandmarkIndex = -1;
+    const opener = landmarkEditorOpener?.isConnected ? landmarkEditorOpener : document.getElementById('editLandmarksBtn');
+    opener?.focus();
+    landmarkEditorOpener = null;
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const modal = document.getElementById('landmarkEditorModal');
+    const canvas = document.getElementById('landmarkCanvas');
+    const selector = document.getElementById('landmarkPoint');
+    if (!modal || !canvas || !selector) return;
+
+    document.getElementById('editLandmarksBtn')?.addEventListener('click', openLandmarkEditor);
+    document.getElementById('landmarkEditorClose')?.addEventListener('click', closeLandmarkEditor);
+    modal.querySelectorAll('.tab-btn').forEach(button => {
+        button.addEventListener('click', () => selectLandmarkEditorTab(button.dataset.target));
+    });
+
+    selector.addEventListener('change', () => {
+        selectedLandmarkIndex = Number(selector.value);
+        describeLandmarkSelection();
+        drawLandmarkEditor();
+        canvas.focus();
+    });
+
+    document.getElementById('landmarkEditorReset')?.addEventListener('click', () => {
+        if (!originalLandmarks) return;
+        editingLandmarks = {
+            before: copyLandmarks(originalLandmarks.before),
+            after: copyLandmarks(originalLandmarks.after)
+        };
+        populateLandmarkSelector();
+        drawLandmarkEditor();
+    });
+
+    document.getElementById('landmarkEditorApply')?.addEventListener('click', () => {
+        applyLandmarkEdits();
+        closeLandmarkEditor();
+    });
+
+    modal.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeLandmarkEditor();
+        } else if (event.key === 'Tab') {
+            const items = [...modal.querySelectorAll('button:not(:disabled), select:not(:disabled), canvas[tabindex]')];
+            const first = items[0];
+            const last = items.at(-1);
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+            }
+        }
+    });
+
+    setupLandmarkDrag(canvas);
+});

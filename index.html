@@ -3,13 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- Updated: 2026-03-18 -->
-    <title>姿勢分析アプリ forPT - カメラガイド機能 v13.9.6</title>
-    
-    <!-- キャッシュ制御 -->
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
+    <title>姿勢分析アプリ forPT</title>
     
     <!-- PWAマニフェスト -->
     <link rel="manifest" href="manifest.json">
@@ -22,38 +16,48 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     
     <!-- スタイルシート -->
-    <link rel="stylesheet" href="css/style.css?v=13.5.0">
-    <link rel="stylesheet" href="css/camera-guide.css?v=13.5.0">
-    <link rel="stylesheet" href="css/image-crop.css?v=13.10.0">
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="libs/fontawesome/css/fontawesome.min.css">
+    <link rel="stylesheet" href="libs/fontawesome/css/solid.min.css">
+    <link rel="stylesheet" href="css/style.css?v=14.0.0">
+    <link rel="stylesheet" href="css/camera-guide.css?v=14.0.0">
+    <link rel="stylesheet" href="css/image-crop.css?v=14.0.0">
+    <link rel="stylesheet" href="css/project-report.css?v=14.0.0">
 </head>
 <body>
-    <!-- 初期化ローディング表示 -->
-    <div id="initLoadingOverlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.95); z-index: 10000; display: flex; align-items: center; justify-content: center; flex-direction: column;">
-        <div style="text-align: center;">
-            <div style="font-size: 48px; margin-bottom: 20px;">⏳</div>
-            <h2 style="color: #2196F3; margin-bottom: 10px;">姿勢分析アプリ forPT 起動中...</h2>
-            <p style="color: #666;">MediaPipeライブラリを読み込んでいます</p>
-            <div style="margin-top: 20px;">
-                <div style="width: 300px; height: 4px; background: #e0e0e0; border-radius: 2px; overflow: hidden;">
-                    <div id="loadingProgress" style="width: 0%; height: 100%; background: #2196F3; transition: width 0.3s;"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <div class="container">
         <!-- ヘッダー -->
         <header class="header">
             <h1><i class="fas fa-user-md"></i> 姿勢分析アプリ forPT</h1>
-            <p class="subtitle">ビフォーアフター比較で施術効果を可視化</p>
+            <p class="subtitle">2枚の写真で姿勢の変化を比較</p>
         </header>
+
+        <div class="app-update" id="appUpdate" hidden>
+            <span>更新版を利用できます。編集中の作業は先に保存してください。</span>
+            <button class="btn btn-secondary" id="applyAppUpdate" type="button">更新して開き直す</button>
+        </div>
 
         <!-- メインコンテンツ -->
         <div class="main-content">
             <!-- 左サイドバー：設定エリア -->
             <aside class="sidebar">
+                <section class="card project-start" aria-labelledby="projectStartTitle">
+                    <h2 class="card-title" id="projectStartTitle">姿勢比較をはじめる</h2>
+                    <div class="project-start-actions">
+                        <button class="btn btn-primary" id="newAnalysisBtn" type="button">新規分析</button>
+                        <button class="btn btn-secondary" id="loadDataBtn" type="button">保存済みを開く</button>
+                        <input type="file" id="loadDataInput" accept=".json,application/json" hidden>
+                        <button class="btn btn-secondary" id="sampleAnalysisBtn" type="button">サンプルで試す</button>
+                    </div>
+                    <p>写真はこの端末のブラウザ内で処理します。</p>
+                    <details class="offline-setup" id="offlineSetup" hidden>
+                        <summary>オフラインで使う</summary>
+                        <div class="offline-controls">
+                            <p>接続中に分析モデルを保存します（約22 MB）。</p>
+                            <button class="btn btn-secondary" id="prepareOfflineBtn" type="button" disabled>オフライン利用を準備</button>
+                            <p id="offlineStatus" role="status"></p>
+                        </div>
+                    </details>
+                </section>
                 <!-- 基本情報 -->
                 <div class="card">
                     <h2 class="card-title"><i class="fas fa-edit"></i> 基本情報</h2>
@@ -93,7 +97,7 @@
                             <div class="radio-content">
                                 <img src="images/sagittal_icon.jpeg" alt="矢状面" class="plane-icon">
                                 <span class="radio-label">矢状面（側面）</span>
-                                <small>横から撮影（頸部機能評価・前後姿勢分析）</small>
+                                <small>横から撮影（首や全身の姿勢を比較）</small>
                             </div>
                         </label>
                     </div>
@@ -124,7 +128,7 @@
                             <div class="radio-content">
                                 <div style="font-size: 2rem; margin-bottom: 8px;">🦴</div>
                                 <span class="radio-label">頸部専用評価</span>
-                                <small>頭部前方偏位・後屈可動域など</small>
+                                <small>頭部の位置や後屈姿勢を比較</small>
                             </div>
                         </label>
                     </div>
@@ -160,51 +164,58 @@
                         </div>
                         <label class="checkbox-label">
                             <input type="radio" name="cervicalMeasurement" id="enableROM" value="rom">
-                            <span>後屈可動域測定</span>
+                            <span>肩・耳・目の角度</span>
                         </label>
                         <div style="font-size: 0.75rem; color: #856404; margin-left: 24px; margin-top: 2px;">
-                            頸部伸展角度（1指標）<br>
-                            <strong>注意:</strong> Before/After共に最大後屈姿勢で撮影
+                            側面写真で、耳を頂点に肩と目を結ぶ線の角度を比べます。BeforeとAfterは同じ側から撮影してください。
                         </div>
                     </div>
                 </div>
 
                 <!-- 画像アップロード -->
-                <div class="card">
-                    <h2 class="card-title"><i class="fas fa-images"></i> 画像アップロード</h2>
-                    
+                <div class="card capture-card">
+                    <h2 class="card-title"><i class="fas fa-images" aria-hidden="true"></i> 比較する写真</h2>
+                    <p class="capture-hint">撮影前後でカメラの高さ・距離・向きをそろえてください。側面は前後で同じ側を写し、左右を反転させずに使います。</p>
+
                     <!-- Before画像 -->
                     <div class="upload-section">
-                        <label class="upload-label">Before（施術前）</label>
-                        <div class="upload-area" id="uploadAreaBefore">
-                            <i class="fas fa-cloud-upload-alt"></i>
-                            <p>クリック/タップで画像を選択</p>
-                            <span class="upload-hint">またはカメラで撮影</span>
-                        </div>
-                        <input type="file" id="fileInputBefore" accept="image/*" style="display: none;">
-                        <div class="preview-thumbnail" id="previewBefore"></div>
-                        <button class="btn btn-secondary" id="enableCameraGuideBefore" style="margin-top: 10px;">
-                            <i class="fas fa-camera"></i> カメラガイド付き撮影
+                        <p class="upload-label">Before（施術前）</p>
+                        <button type="button" class="upload-area" id="uploadAreaBefore" aria-label="Before画像を選ぶ">
+                            <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i>
+                            <span class="upload-action-label">画像を選ぶ</span>
                         </button>
+                        <input type="file" id="fileInputBefore" accept="image/*" hidden>
+                        <div class="preview-thumbnail" id="previewBefore"></div>
+                        <div class="capture-actions">
+                            <button type="button" class="btn btn-secondary" id="enableCameraGuideBefore" aria-label="Beforeをカメラで撮る">
+                                <i class="fas fa-camera" aria-hidden="true"></i> カメラで撮る
+                            </button>
+                            <button type="button" class="capture-remove" id="removeImageBefore" aria-label="Before画像を削除" hidden>削除</button>
+                        </div>
                     </div>
 
                     <!-- After画像 -->
                     <div class="upload-section">
-                        <label class="upload-label">After（施術後）</label>
-                        <div class="upload-area" id="uploadAreaAfter">
-                            <i class="fas fa-cloud-upload-alt"></i>
-                            <p>クリック/タップで画像を選択</p>
-                            <span class="upload-hint">またはカメラで撮影</span>
-                        </div>
-                        <input type="file" id="fileInputAfter" accept="image/*" style="display: none;">
-                        <div class="preview-thumbnail" id="previewAfter"></div>
-                        <button class="btn btn-secondary" id="enableCameraGuideAfter" style="margin-top: 10px;">
-                            <i class="fas fa-camera"></i> カメラガイド付き撮影
+                        <p class="upload-label">After（施術後）</p>
+                        <button type="button" class="upload-area" id="uploadAreaAfter" aria-label="After画像を選ぶ">
+                            <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i>
+                            <span class="upload-action-label">画像を選ぶ</span>
                         </button>
+                        <input type="file" id="fileInputAfter" accept="image/*" hidden>
+                        <div class="preview-thumbnail" id="previewAfter"></div>
+                        <div class="capture-actions">
+                            <button type="button" class="btn btn-secondary" id="enableCameraGuideAfter" aria-label="Afterをカメラで撮る">
+                                <i class="fas fa-camera" aria-hidden="true"></i> カメラで撮る
+                            </button>
+                            <button type="button" class="capture-remove" id="removeImageAfter" aria-label="After画像を削除" hidden>削除</button>
+                        </div>
                     </div>
 
-                    <button class="btn btn-primary" id="analyzeBtn" disabled>
-                        <i class="fas fa-robot"></i> 姿勢を分析
+                    <button type="button" class="btn btn-secondary" id="swapPostureImages" disabled>
+                        <i class="fas fa-exchange-alt" aria-hidden="true"></i> BeforeとAfterを入れ替える
+                    </button>
+                    <button type="button" class="btn btn-primary" id="analyzeBtn" disabled>
+                        <i class="fas fa-robot" aria-hidden="true"></i> 姿勢を分析
                     </button>
                 </div>
 
@@ -297,7 +308,7 @@
                             <p style="font-size: 0.8rem; margin: 0; line-height: 1.5;">
                                 以下のオプションから測定したい項目を選択してください。<br>
                                 ✓ <strong>アライメント評価</strong>: 頭部の前方偏位を測定<br>
-                                ✓ <strong>後屈可動域測定</strong>: 頸部の伸展角度を測定
+                                <strong>肩・耳・目の角度</strong>：側面写真上の角度を比較
                             </p>
                         </div>
                         
@@ -342,13 +353,9 @@
                     <button class="btn btn-success" id="saveDataBtn" style="margin-bottom: 8px;">
                         <i class="fas fa-save"></i> プロジェクトを保存
                     </button>
-                    <button class="btn btn-success" id="loadDataBtn">
-                        <i class="fas fa-folder-open"></i> プロジェクトを読み込み
-                    </button>
-                    <input type="file" id="loadDataInput" accept=".json" style="display: none;">
                     
                     <p style="font-size: 0.85rem; color: #666; margin-top: 12px; line-height: 1.5;">
-                        <i class="fas fa-info-circle"></i> 作業中のデータ（画像・姿勢データ・設定）をJSON形式で保存できます。
+                        <i class="fas fa-info-circle"></i> JSONには写真と入力情報が含まれます。保存先と共有相手を確認してください。
                     </p>
                 </div>
 
@@ -377,7 +384,7 @@
                     <div class="preview-header">
                         <div class="preview-header-left">
                             <h2><i class="fas fa-eye"></i> プレビュー</h2>
-                            <div class="analysis-status" id="analysisStatus">
+                            <div class="analysis-status" id="analysisStatus" role="status" aria-atomic="true">
                                 <i class="fas fa-info-circle"></i>
                                 <span>画像をアップロードして分析を開始してください</span>
                             </div>
@@ -397,6 +404,11 @@
                             </button>
                         </div>
                     </div>
+
+                    <div class="capture-quality" id="captureQuality" hidden>
+                        <p>写真の確認</p>
+                        <ul id="captureQualityMessages"></ul>
+                    </div>
                     
                     <div class="preview-wrapper" id="previewWrapper">
                         <div id="previewArea">
@@ -413,6 +425,11 @@
                                     <div class="document-info">
                                         <span class="document-patient" id="previewPatient">氏名</span>
                                         <span class="document-date" id="previewDate"></span>
+                                    </div>
+                                    <div class="document-measurement">
+                                        <span id="previewMeasurementMode"></span>
+                                        <span id="previewAppVersion"></span>
+                                        <p class="document-measurement-note" id="previewMeasurementNote"></p>
                                     </div>
                                 </div>
 
@@ -437,11 +454,11 @@
 
 
     <!-- ランドマーク編集モーダル -->
-    <div id="landmarkEditorModal" class="modal">
+    <div id="landmarkEditorModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="landmarkEditorTitle">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>ランドマークの微調整</h2>
-                <button class="modal-close" id="landmarkEditorClose">&times;</button>
+                <h2 id="landmarkEditorTitle">ランドマークの微調整</h2>
+                <button type="button" class="modal-close" id="landmarkEditorClose" aria-label="編集をキャンセル">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="landmark-editor">
@@ -449,12 +466,17 @@
                         <button class="tab-btn active" data-target="before">Before</button>
                         <button class="tab-btn" data-target="after">After</button>
                     </div>
+                    <div class="landmark-editor-tools">
+                        <label for="landmarkPoint">調整する点</label>
+                        <select id="landmarkPoint"></select>
+                        <span id="landmarkControls">ドラッグ、または画像にフォーカスして矢印キーで位置を調整</span>
+                    </div>
                     <div class="editor-preview">
-                        <canvas id="landmarkCanvas"></canvas>
+                        <canvas id="landmarkCanvas" tabindex="0" aria-label="選択したランドマークの位置" aria-describedby="landmarkControls landmarkInfo"></canvas>
                     </div>
                     <div class="editor-info">
                         <i class="fas fa-hand-pointer"></i>
-                        <span id="landmarkInfo">マーカーをドラッグして位置を調整できます</span>
+                        <span id="landmarkInfo" role="status"></span>
                     </div>
                 </div>
             </div>
@@ -465,7 +487,32 @@
         </div>
     </div>
 
-    <!-- 必要なライブラリ（オフライン対応：ローカルホスト版） -->
+    <dialog class="report-export-dialog" id="reportExportDialog" aria-labelledby="reportExportHeading">
+        <form id="reportExportForm">
+            <h2 id="reportExportHeading">レポートの出力内容を確認</h2>
+            <dl class="report-export-details">
+                <dt>タイトル</dt><dd id="reportExportTitle"></dd>
+                <dt>氏名</dt><dd id="reportExportName"></dd>
+                <dt>日付</dt><dd id="reportExportDate"></dd>
+                <dt>測定条件</dt><dd id="reportExportMode"></dd>
+            </dl>
+            <div class="report-export-images">
+                <figure><img id="reportExportBefore" alt=""><figcaption>Before（施術前）</figcaption></figure>
+                <figure><img id="reportExportAfter" alt=""><figcaption>After（施術後）</figcaption></figure>
+            </div>
+            <label class="checkbox-label">
+                <input id="reportExportHideName" type="checkbox" aria-describedby="reportExportPrivacyHelp" autofocus>
+                <span>レポートとファイル名から氏名欄を省く</span>
+            </label>
+            <p class="report-export-help" id="reportExportPrivacyHelp">タイトルと写真はそのまま出力されます。</p>
+            <div class="report-export-actions">
+                <button class="btn btn-secondary" type="button" id="reportExportCancel">戻る</button>
+                <button class="btn btn-primary" type="submit" id="reportExportConfirm">保存</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- ローカルの解析・出力ライブラリ -->
     <script src="/libs/mediapipe/pose.js"></script>
     <script src="/libs/mediapipe/camera_utils.js"></script>
     <script src="/libs/mediapipe/drawing_utils.js"></script>
@@ -473,43 +520,11 @@
     <script src="/libs/jspdf.umd.min.js"></script>
     
     <!-- メインスクリプト -->
-    <script src="js/camera-guide.js?v=13.10.0"></script>
-    <script src="js/landmark-editor.js?v=13.10.0"></script>
-    <script src="js/image-crop.js?v=13.10.0"></script>
-    <script src="js/main.js?v=13.10.0"></script>
-    
-    <!-- Service Worker登録: PWA完全対応（有効期限なし） -->
-    <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then(registration => {
-                        console.log('✅ Service Worker登録成功:', registration.scope);
-                        console.log('🎉 PWA完全対応: オフライン動作が有効になりました（有効期限なし）');
-                        
-                        // 更新チェック
-                        registration.addEventListener('updatefound', () => {
-                            const newWorker = registration.installing;
-                            console.log('🔄 新しいバージョンを検出しました');
-                            
-                            newWorker.addEventListener('statechange', () => {
-                                if (newWorker.state === 'activated') {
-                                    console.log('✨ 新しいバージョンがアクティブになりました');
-                                    // ユーザーに更新を通知（オプション）
-                                    if (confirm('新しいバージョンが利用可能です。ページを再読み込みしますか？')) {
-                                        window.location.reload();
-                                    }
-                                }
-                            });
-                        });
-                    })
-                    .catch(error => {
-                        console.log('❌ Service Worker登録失敗:', error);
-                    });
-            });
-        } else {
-            console.log('⚠️ このブラウザはService Workerに対応していません');
-        }
-    </script>
+    <script src="js/camera-guide.js?v=14.0.0"></script>
+    <script src="js/landmark-editor.js?v=14.0.0"></script>
+    <script src="js/image-crop.js?v=14.0.0"></script>
+    <script src="js/main.js?v=14.0.0"></script>
+    <script src="js/project-report.js?v=14.0.0"></script>
+    <script src="js/offline.js?v=14.0.0"></script>
 </body>
 </html>

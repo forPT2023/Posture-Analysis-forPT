@@ -1,374 +1,275 @@
-/**
- * カメラガイド機能 v13.9.5 - シンプル版
- * 中央に縦線のみ表示（耳の位置合わせ用）
- */
+const CAPTURE_ASPECT_RATIO = 3 / 4;
+const CAMERA_READY_TIMEOUT = 7000;
+const CAMERA_PERMISSION_TIMEOUT = 25000;
+
+function getCameraFrame(width, height) {
+    const frameWidth = Math.min(width, height * CAPTURE_ASPECT_RATIO);
+    const frameHeight = frameWidth / CAPTURE_ASPECT_RATIO;
+    return {
+        x: (width - frameWidth) / 2,
+        y: Math.max(0, (height - frameHeight) / 2),
+        width: frameWidth,
+        height: frameHeight
+    };
+}
 
 class CameraGuide {
-    constructor(targetType, plane = 'frontal') {
-        this.targetType = targetType; // 'before' or 'after'
-        this.plane = plane; // 'frontal' or 'sagittal'
+    constructor(targetType, { plane, side, cervical, reference, onCapture, onChooseFile }) {
+        this.targetType = targetType;
+        this.plane = plane;
+        this.side = side;
+        this.cervical = cervical;
+        this.reference = reference;
+        this.onCapture = onCapture;
+        this.onChooseFile = onChooseFile;
         this.stream = null;
-        this.drawingStarted = false; // 描画開始フラグ
-        
-        // DOM要素の参照
+        this.active = false;
+        this.requestId = 0;
         this.modal = null;
-        this.video = null;
-        this.canvas = null;
-        this.ctx = null;
+        this.stopOnPageHide = () => this.close();
     }
-    
-    /**
-     * カメラモーダルを表示
-     */
-    async show() {
-        try {
-            // モーダルを作成
-            this.createModal();
-            
-            // モーダルを先に表示（カメラ起動中の状態を表示）
-            this.modal.classList.add('active');
-            
-            // カメラを起動（loadedmetadataを待つ）
-            await this.startCamera();
-            
-            console.log('📸 カメラ起動完了、縦線ガイド開始');
-            
-            // 中央縦線ガイドを開始
-            this.startCenterLineGuide();
-            
-        } catch (error) {
-            console.error('❌ カメラ起動エラー:', error);
-            this.handleCameraError(error);
-        }
+
+    show() {
+        CameraGuide.current?.close();
+        this.createModal();
+        CameraGuide.current = this;
+        this.active = true;
+        this.modal.showModal();
+        window.addEventListener('pagehide', this.stopOnPageHide);
+        return this.startCamera();
     }
-    
-    /**
-     * モーダルUIを作成
-     */
+
     createModal() {
-        // 既存のモーダルがあれば削除
-        const existingModal = document.getElementById('cameraGuideModal');
-        if (existingModal) {
-            existingModal.remove();
+        const modal = document.createElement('dialog');
+        modal.id = 'cameraGuideModal';
+        modal.className = 'camera-modal';
+        modal.setAttribute('aria-labelledby', 'cameraGuideTitle');
+        modal.innerHTML = [
+            '<header class="camera-guide-header">',
+            '  <h2 id="cameraGuideTitle"></h2>',
+            '  <p id="cameraGuideText" class="camera-guide-text"></p>',
+            '</header>',
+            '<div class="camera-container">',
+            '  <div class="camera-frame">',
+            '    <video class="camera-video" autoplay muted playsinline aria-label="カメラの映像"></video>',
+            '    <img class="camera-reference" alt="" hidden>',
+            '    <div class="camera-center-guide" aria-hidden="true"></div>',
+            '  </div>',
+            '</div>',
+            '<div class="camera-guide-footer">',
+            '  <p class="camera-state" role="status"></p>',
+            '  <label class="camera-reference-control" hidden>',
+            '    Before写真の濃さ <input type="range" min="0" max="65" value="30">',
+            '  </label>',
+            '  <div class="camera-controls">',
+            '    <button type="button" class="camera-button camera-cancel" autofocus>キャンセル</button>',
+            '    <button type="button" class="camera-button camera-choose">画像を選ぶ</button>',
+            '    <button type="button" class="camera-button camera-retry" hidden>再試行</button>',
+            '    <button type="button" class="camera-button camera-shutter" disabled>撮影</button>',
+            '  </div>',
+            '</div>'
+        ].join('\n');
+
+        this.modal = modal;
+        this.video = modal.querySelector('video');
+        this.video.muted = true;
+        this.captureButton = modal.querySelector('.camera-shutter');
+        this.retryButton = modal.querySelector('.camera-retry');
+        this.status = modal.querySelector('.camera-state');
+        modal.querySelector('h2').textContent = this.targetType === 'before'
+            ? 'Before（施術前）を撮影' : 'After（施術後）を撮影';
+        let guide = '体の中心を中央線に合わせ、頭から足までを枠内に収めてください。';
+        if (this.plane === 'sagittal') {
+            guide = '被写体の' + (this.side === 'right' ? '右' : '左') + '側を撮影し、耳を中央線に合わせてください。';
+            guide += this.cervical ? '頭と肩を枠内に収めます。' : '頭から足までを枠内に収めます。';
         }
-        
-        // モーダルHTML
-        const modalHTML = `
-            <div id="cameraGuideModal" class="camera-modal">
-                <!-- カメラコンテナ -->
-                <div class="camera-container">
-                    <video id="cameraVideo" class="camera-video" autoplay playsinline></video>
-                    <canvas id="centerLineCanvas" class="center-line-canvas"></canvas>
-                </div>
-                
-                <!-- ガイドテキスト -->
-                <div class="guide-text" id="cameraGuideText">
-                    中央の縦線に体の中心を合わせてください
-                </div>
-                
-                <!-- カメラコントロール -->
-                <div class="camera-controls">
-                    <button id="closeCameraBtn" class="close-camera-button">
-                        <i class="fas fa-times"></i> キャンセル
-                    </button>
-                    <button id="captureBtn" class="capture-button" title="撮影"></button>
-                </div>
-            </div>
-        `;
-        
-        // DOMに追加
-        document.body.insertAdjacentHTML('beforeend', modalHTML);
-        
-        // 要素の参照を取得
-        this.modal = document.getElementById('cameraGuideModal');
-        this.video = document.getElementById('cameraVideo');
-        this.canvas = document.getElementById('centerLineCanvas');
-        this.ctx = this.canvas.getContext('2d');
-        
-        // ガイドテキストを面に応じて設定
-        const guideText = document.getElementById('cameraGuideText');
-        if (guideText) {
-            if (this.plane === 'sagittal') {
-                guideText.textContent = '中央の縦線に耳の位置を合わせてください（側面から撮影）';
-            } else {
-                guideText.textContent = '中央の縦線に体の中心を合わせてください（正面から撮影）';
-            }
+        modal.querySelector('#cameraGuideText').textContent =
+            guide + '前後でカメラの高さ・距離・向きをそろえてください。';
+        if (this.reference) {
+            const overlay = modal.querySelector('.camera-reference');
+            const control = modal.querySelector('.camera-reference-control');
+            const slider = control.querySelector('input');
+            overlay.hidden = false;
+            overlay.src = this.reference;
+            control.hidden = false;
+            slider.addEventListener('input', () => {
+                overlay.style.opacity = Number(slider.value) / 100;
+            });
         }
-        
-        // イベントリスナー
-        document.getElementById('closeCameraBtn').addEventListener('click', () => this.close());
-        document.getElementById('captureBtn').addEventListener('click', () => this.capture());
+
+        modal.addEventListener('cancel', event => {
+            event.preventDefault();
+            this.close();
+        });
+        modal.querySelector('.camera-cancel').addEventListener('click', () => this.close());
+        modal.querySelector('.camera-choose').addEventListener('click', () => {
+            this.close();
+            this.onChooseFile();
+        });
+        this.retryButton.addEventListener('click', () => this.startCamera());
+        this.captureButton.addEventListener('click', () => this.capture());
+        document.body.appendChild(modal);
     }
-    
-    /**
-     * カメラを起動
-     */
+
     async startCamera() {
+        const requestId = ++this.requestId;
+        this.releaseCamera();
+        this.captureButton.disabled = true;
+        this.retryButton.hidden = true;
+        this.status.textContent = 'カメラを準備しています。許可を求められた場合は確認してください。';
+
         try {
-            // カメラストリームを取得
-            this.stream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: 'environment', // 背面カメラを優先
-                    width: { ideal: 1920 },
-                    height: { ideal: 1080 }
-                },
-                audio: false
-            });
-            
-            this.video.srcObject = this.stream;
-            
-            // ビデオが読み込まれるのを待つ
-            return new Promise((resolve, reject) => {
-                this.video.addEventListener('loadedmetadata', () => {
-                    console.log('📹 ビデオメタデータ読み込み完了');
-                    
-                    // キャンバスサイズをビューポートサイズに設定
-                    const updateCanvasSize = () => {
-                        this.canvas.width = window.innerWidth;
-                        this.canvas.height = window.innerHeight;
-                        console.log(`📹 キャンバスサイズ設定: ${this.canvas.width}x${this.canvas.height}`);
-                    };
-                    
-                    updateCanvasSize();
-                    
-                    // 画面回転時にも対応
-                    window.addEventListener('resize', updateCanvasSize);
-                    window.addEventListener('orientationchange', updateCanvasSize);
-                    
-                    resolve();
-                });
-                
-                this.video.addEventListener('error', (e) => {
-                    console.error('❌ ビデオエラー:', e);
-                    reject(e);
-                });
-                
-                // タイムアウト処理（5秒）
-                setTimeout(() => {
-                    if (this.canvas.width === 0) {
-                        console.warn('⚠️ loadedmetadataタイムアウト、強制的にキャンバスサイズを設定');
-                        this.canvas.width = window.innerWidth;
-                        this.canvas.height = window.innerHeight;
-                        resolve();
-                    }
-                }, 5000);
-            });
-            
+            if (!navigator.mediaDevices?.getUserMedia) {
+                throw new Error('この環境では撮影できません。画像を選択してください。');
+            }
+            await this.requestStream(requestId);
+            if (!this.active || requestId !== this.requestId) return;
+            await this.waitForVideoFrame();
+            if (!this.active || requestId !== this.requestId) return;
+            this.captureButton.disabled = false;
+            this.status.textContent = this.reference
+                ? 'Before写真に体の位置と大きさを合わせてから撮影してください。'
+                : '向きと位置を確認してから撮影してください。';
         } catch (error) {
-            throw error;
+            if (!this.active || requestId !== this.requestId) return;
+            this.releaseCamera();
+            this.status.textContent = this.cameraErrorMessage(error);
+            this.retryButton.hidden = false;
         }
     }
-    
-    /**
-     * 中央縦線ガイドを開始
-     */
-    startCenterLineGuide() {
-        console.log('🎨 startCenterLineGuide 呼び出し');
-        
-        const drawCenterLine = () => {
-            if (!this.modal || !this.modal.classList.contains('active')) {
-                console.log('⚠️ モーダル非アクティブ、描画中止');
-                return;
-            }
-            
-            // キャンバスサイズが未設定の場合は次のフレームで再試行
-            if (this.canvas.width === 0 || this.canvas.height === 0) {
-                console.log(`⏳ キャンバスサイズ待機中: ${this.canvas.width}x${this.canvas.height}`);
-                requestAnimationFrame(drawCenterLine);
-                return;
-            }
-            
-            // 初回のみログ出力
-            if (!this.drawingStarted) {
-                console.log(`✅ 縦線描画開始: ${this.canvas.width}x${this.canvas.height}`);
-                this.drawingStarted = true;
-            }
-            
-            // キャンバスクリア
-            this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-            
-            // 中央のX座標
-            const centerX = this.canvas.width / 2;
-            
-            // 中央に縦線を描画
-            this.ctx.beginPath();
-            this.ctx.moveTo(centerX, 0);
-            this.ctx.lineTo(centerX, this.canvas.height);
-            this.ctx.strokeStyle = 'rgba(255, 255, 0, 0.8)'; // 黄色
-            this.ctx.lineWidth = 3;
-            this.ctx.setLineDash([10, 10]); // 破線
-            this.ctx.stroke();
-            
-            // 線の両端に三角マーカーを追加（視認性向上）
-            const markerSize = 20;
-            
-            // 上部マーカー
-            this.ctx.beginPath();
-            this.ctx.moveTo(centerX, markerSize);
-            this.ctx.lineTo(centerX - markerSize / 2, 0);
-            this.ctx.lineTo(centerX + markerSize / 2, 0);
-            this.ctx.closePath();
-            this.ctx.fillStyle = 'rgba(255, 255, 0, 0.8)';
-            this.ctx.fill();
-            
-            // 下部マーカー
-            this.ctx.beginPath();
-            this.ctx.moveTo(centerX, this.canvas.height - markerSize);
-            this.ctx.lineTo(centerX - markerSize / 2, this.canvas.height);
-            this.ctx.lineTo(centerX + markerSize / 2, this.canvas.height);
-            this.ctx.closePath();
-            this.ctx.fill();
-            
-            // 次のフレーム
-            requestAnimationFrame(drawCenterLine);
-        };
-        
-        drawCenterLine();
-    }
-    
-    /**
-     * 撮影実行
-     */
-    async capture() {
-        try {
-            // キャンバスに現在のフレームを描画
-            const captureCanvas = document.createElement('canvas');
-            captureCanvas.width = this.video.videoWidth;
-            captureCanvas.height = this.video.videoHeight;
-            const captureCtx = captureCanvas.getContext('2d');
-            captureCtx.drawImage(this.video, 0, 0);
-            
-            // 画像データを取得
-            captureCanvas.toBlob((blob) => {
-                if (!blob) {
-                    console.error('❌ Blob生成エラー');
-                    alert('画像の生成に失敗しました。もう一度お試しください。');
+
+    requestStream(requestId) {
+        return new Promise((resolve, reject) => {
+            const finish = (error) => {
+                clearTimeout(timer);
+                this.cancelStreamRequest = null;
+                if (error) reject(error);
+                else resolve();
+            };
+            const timer = setTimeout(() => {
+                finish(new Error('カメラの許可を確認できませんでした。再試行するか、画像を選択してください。'));
+            }, CAMERA_PERMISSION_TIMEOUT);
+            this.cancelStreamRequest = () => finish(new Error('カメラの起動を中止しました。'));
+
+            Promise.resolve().then(() => {
+                if (!this.active || requestId !== this.requestId) return null;
+                return navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    },
+                    audio: false
+                });
+            }).then(stream => {
+                if (!stream) return;
+                if (!this.active || requestId !== this.requestId || !this.cancelStreamRequest) {
+                    stream.getTracks().forEach(track => track.stop());
                     return;
                 }
-                
-                // Blobから画像を読み込む
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                    // 対応する入力フィールドに画像を設定
-                    if (this.targetType === 'before') {
-                        this.setImageToInput(e.target.result, 'Before');
-                    } else {
-                        this.setImageToInput(e.target.result, 'After');
-                    }
-                    
-                    // モーダルを閉じる
-                    this.close();
-                    
-                    // 完了メッセージ
-                    if (typeof showToast === 'function') {
-                        showToast('📸 撮影完了！', 'success');
-                    }
-                };
-                reader.readAsDataURL(blob);
-            }, 'image/jpeg', 0.95);
-            
-        } catch (error) {
-            console.error('❌ 撮影エラー:', error);
-            alert('撮影に失敗しました。もう一度お試しください。');
-        }
-    }
-    
-    /**
-     * 撮影した画像を入力フィールドに設定
-     */
-    setImageToInput(dataURL, type) {
-        // DataURLからBlobを作成してFileオブジェクトに変換
-        fetch(dataURL)
-            .then(res => res.blob())
-            .then(blob => {
-                const file = new File([blob], `camera-capture-${type.toLowerCase()}.jpg`, { 
-                    type: 'image/jpeg' 
-                });
-                
-                // main.jsのhandleImageUpload関数を呼び出す
-                if (typeof handleImageUpload === 'function') {
-                    handleImageUpload(file, type.toLowerCase());
-                    console.log(`✅ カメラ画像を${type}に設定しました`);
-                } else {
-                    console.error('❌ handleImageUpload関数が見つかりません');
-                    // フォールバック: 直接画像を設定
-                    this.setImageDirectly(dataURL, type);
-                }
-            })
-            .catch(error => {
-                console.error('❌ 画像変換エラー:', error);
-                // フォールバック: 直接画像を設定
-                this.setImageDirectly(dataURL, type);
+                this.stream = stream;
+                finish();
+            }, error => {
+                if (this.active && requestId === this.requestId && this.cancelStreamRequest) finish(error);
             });
+        });
     }
-    
-    /**
-     * 画像を直接設定（フォールバック用）
-     */
-    setImageDirectly(dataURL, type) {
-        const img = new Image();
-        img.onload = () => {
-            if (type === 'Before') {
-                beforeImage = img;
-                document.getElementById('previewBefore').innerHTML = 
-                    `<img src="${dataURL}" alt="Before">`;
-                document.getElementById('editBeforeBtn').style.display = 'inline-block';
-            } else {
-                afterImage = img;
-                document.getElementById('previewAfter').innerHTML = 
-                    `<img src="${dataURL}" alt="After">`;
-                document.getElementById('editAfterBtn').style.display = 'inline-block';
-            }
-            
-            // 分析ボタンの状態を更新
-            if (typeof updateAnalyzeButton === 'function') {
-                updateAnalyzeButton();
-            }
-        };
-        img.src = dataURL;
+
+    waitForVideoFrame() {
+        const video = this.video;
+        return new Promise((resolve, reject) => {
+            const finish = error => {
+                clearTimeout(timer);
+                video.removeEventListener('loadeddata', ready);
+                video.removeEventListener('canplay', ready);
+                video.removeEventListener('error', failed);
+                this.cancelVideoReady = null;
+                if (error) reject(error);
+                else resolve();
+            };
+            const ready = () => {
+                if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) finish();
+            };
+            const failed = () => finish(new Error('カメラの映像を表示できませんでした。'));
+            const timer = setTimeout(() => {
+                finish(new Error('カメラの映像を確認できませんでした。再試行するか、画像を選択してください。'));
+            }, CAMERA_READY_TIMEOUT);
+
+            this.cancelVideoReady = () => finish(new Error('カメラの起動を中止しました。'));
+            video.addEventListener('loadeddata', ready);
+            video.addEventListener('canplay', ready);
+            video.addEventListener('error', failed);
+            video.srcObject = this.stream;
+            ready();
+        });
     }
-    
-    /**
-     * カメラを停止してモーダルを閉じる
-     */
+
+    capture() {
+        if (!this.active || !this.stream || this.captureButton.disabled) return;
+        this.captureButton.disabled = true;
+        this.status.textContent = '撮影した画像を準備しています。';
+
+        try {
+            const frame = getCameraFrame(this.video.videoWidth, this.video.videoHeight);
+            const units = Math.floor(Math.min(frame.height, 4096) / 4);
+            if (units < 1) throw new Error('映像がまだ準備できていません。');
+            const canvas = document.createElement('canvas');
+            canvas.width = units * 3;
+            canvas.height = units * 4;
+            canvas.getContext('2d').drawImage(this.video, frame.x, frame.y, frame.width, frame.height,
+                0, 0, canvas.width, canvas.height);
+            canvas.toBlob(blob => {
+                if (!this.active) return;
+                if (!blob) {
+                    this.showCaptureError();
+                    return;
+                }
+                const file = new File([blob], 'posture-camera.jpg', { type: 'image/jpeg' });
+                this.close();
+                this.onCapture(file);
+            }, 'image/jpeg', 0.95);
+        } catch (error) {
+            this.showCaptureError();
+        }
+    }
+
+    showCaptureError() {
+        this.captureButton.disabled = false;
+        this.status.textContent = '画像を作成できませんでした。もう一度撮影するか、画像を選択してください。';
+    }
+
+    releaseCamera() {
+        this.cancelStreamRequest?.();
+        this.cancelVideoReady?.();
+        this.stream?.getTracks().forEach(track => track.stop());
+        this.stream = null;
+        if (this.video) this.video.srcObject = null;
+    }
+
     close() {
-        // カメラストリームを停止
-        if (this.stream) {
-            this.stream.getTracks().forEach(track => track.stop());
-            this.stream = null;
-        }
-        
-        // モーダルを非表示
-        if (this.modal) {
-            this.modal.classList.remove('active');
-            setTimeout(() => {
-                this.modal.remove();
-            }, 300);
-        }
-        
-        console.log('📸 カメラガイド終了');
+        if (!this.active) return;
+        this.active = false;
+        ++this.requestId;
+        window.removeEventListener('pagehide', this.stopOnPageHide);
+        this.releaseCamera();
+        if (this.modal.open) this.modal.close();
+        this.modal.remove();
+        if (CameraGuide.current === this) CameraGuide.current = null;
     }
-    
-    /**
-     * カメラエラーハンドリング
-     */
-    handleCameraError(error) {
-        let message = 'カメラの起動に失敗しました。';
-        
-        if (error.name === 'NotAllowedError') {
-            message = 'カメラの使用が許可されていません。\nブラウザの設定を確認してください。';
-        } else if (error.name === 'NotFoundError') {
-            message = 'カメラが見つかりません。\nデバイスにカメラが接続されているか確認してください。';
-        } else if (error.name === 'NotReadableError') {
-            message = 'カメラが他のアプリケーションで使用中です。';
+
+    cameraErrorMessage(error) {
+        switch (error.name) {
+            case 'NotAllowedError':
+            case 'SecurityError':
+                return 'カメラを使うには、ブラウザでこのサイトのカメラ使用を許可するか、画像を選択してください。';
+            case 'NotFoundError':
+                return 'カメラが見つかりません。接続を確認するか、画像を選択してください。';
+            case 'NotReadableError':
+                return 'カメラを使用できません。他のアプリでの使用を終了するか、画像を選択してください。';
+            default:
+                return error.message || 'カメラを起動できませんでした。再試行するか、画像を選択してください。';
         }
-        
-        alert(message);
-        this.close();
     }
 }
 
-// グローバルに公開
 window.CameraGuide = CameraGuide;
-
-console.log('✅ カメラガイド機能 v13.9.5 (シンプル版) ロード完了');
