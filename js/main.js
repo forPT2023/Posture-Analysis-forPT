@@ -196,12 +196,12 @@ function setupProjectStart() {
                 reader.onerror = () => reject(new Error('サンプル写真を読み込めませんでした。'));
                 reader.readAsDataURL(blob);
             });
-            const image = await readCaptureImage(dataURL);
+            const [sampleBefore, sampleAfter] = await Promise.all([readCaptureImage(dataURL), readCaptureImage(dataURL)]);
             if (analysisInProgress || beforeImage !== originalBefore || afterImage !== originalAfter) return;
             resetAnalysisProject();
             document.getElementById('reportTitle').value = '姿勢比較サンプル';
             syncReportMetadata();
-            setCaptureImages(image, image);
+            setCaptureImages(sampleBefore, sampleAfter);
             await analyzePose();
             if (beforePose && afterPose) {
                 showToast('サンプルでは同じ写真を使い、比較画面を確認できます。', 'info');
@@ -775,7 +775,7 @@ function setCaptureImages(nextBefore, nextAfter) {
 }
 
 function invalidateCaptureResults() {
-    for (const id of ['reportContent', 'displaySettings', 'dataManagementSection', 'exportSection']) {
+    for (const id of ['reportContent', 'displaySettings', 'exportSection']) {
         const element = document.getElementById(id);
         if (element) element.style.display = 'none';
     }
@@ -785,6 +785,7 @@ function invalidateCaptureResults() {
     const emptyState = document.getElementById('emptyState');
     if (emptyState) emptyState.style.display = 'flex';
     hidePreviewZoomControls();
+    updateCaptureQuality();
 }
 
 function showPreviewThumbnail(src, elementId) {
@@ -822,6 +823,10 @@ function refreshCaptureControls() {
     }
 
     const pairReady = Boolean(beforeImage && afterImage);
+    const saveSection = document.getElementById('dataManagementSection');
+    const save = document.getElementById('saveDataBtn');
+    if (saveSection) saveSection.style.display = beforeImage || afterImage ? 'block' : 'none';
+    if (save) save.disabled = locked;
     const swap = document.getElementById('swapPostureImages');
     const analyze = document.getElementById('analyzeBtn');
     if (swap) swap.disabled = locked || !pairReady;
@@ -942,7 +947,9 @@ function captureQualityMessages(before, after, plane, side, cervical) {
     if (plane === 'frontal' || !cervical) {
         groups.push({ name: '腰', indexes: plane === 'frontal' ? [23, 24] : [left ? 23 : 24] });
     }
-    if (plane === 'sagittal' && !cervical) {
+    if (plane === 'frontal') {
+        groups.push({ name: '足首', indexes: [27, 28] });
+    } else if (!cervical) {
         groups.push({ name: '膝・足首', indexes: left ? [25, 27] : [26, 28] });
     }
     const label = (name, points) => {
@@ -958,7 +965,7 @@ function captureQualityMessages(before, after, plane, side, cervical) {
         return isUsableLandmark(top) && ankle ? ankle.y - top.y : 0;
     };
     const spans = [span(before), span(after)];
-    if (!cervical && spans.every(value => value > 0.15) && Math.min(...spans) / Math.max(...spans) < 0.8) {
+    if ((plane === 'frontal' || !cervical) && spans.every(value => value > 0.15) && Math.min(...spans) / Math.max(...spans) < 0.8) {
         messages.push('写真内で人物の大きさが異なります。距離とトリミングをそろえてください。');
     }
     if (plane === 'sagittal') {

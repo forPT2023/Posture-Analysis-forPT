@@ -69,7 +69,11 @@ function readProjectSettings(data) {
         throw new Error('レポートの日付が正しくありません。');
     }
     const isEmbeddedImage = value => typeof value === 'string' && /^data:image\/[\w.+-]+;base64,[\da-z+/]+={0,2}$/i.test(value);
-    if (!isEmbeddedImage(data.beforeImage) || !isEmbeddedImage(data.afterImage)) {
+    const allowsMissingImage = version === PROJECT_FILE_VERSION;
+    const hasValidImage = value => isEmbeddedImage(value) || (allowsMissingImage && value === null);
+    if (!hasValidImage(data.beforeImage) || !hasValidImage(data.afterImage) ||
+        (!data.beforeImage && !data.afterImage) ||
+        (!data.beforeImage && data.beforePose !== null) || (!data.afterImage && data.afterPose !== null)) {
         throw new Error('プロジェクト内の画像を読み込めませんでした。');
     }
 
@@ -101,8 +105,8 @@ function readProjectSettings(data) {
         previewZoomScale: Number.isFinite(data.previewZoomScale) ? Math.max(0.5, Math.min(2, data.previewZoomScale)) : 1,
         beforeImage: data.beforeImage,
         afterImage: data.afterImage,
-        beforePose: version === '1.0' && data.beforePose === null ? null : projectPose(data.beforePose),
-        afterPose: version === '1.0' && data.afterPose === null ? null : projectPose(data.afterPose)
+        beforePose: data.beforePose === null ? null : projectPose(data.beforePose),
+        afterPose: data.afterPose === null ? null : projectPose(data.afterPose)
     };
 }
 
@@ -128,8 +132,8 @@ function downloadReportBlob(blob, filename) {
 }
 
 function saveData() {
-    if (!beforeImage || !afterImage || !beforePose || !afterPose || analysisInProgress) {
-        showToast('両方の画像を分析してからプロジェクトを保存してください。', 'warning');
+    if ((!beforeImage && !afterImage) || analysisInProgress) {
+        showToast('写真を選んでからプロジェクトを保存してください。', 'warning');
         return;
     }
     const report = getReportMetadata();
@@ -158,10 +162,10 @@ function saveData() {
             beforeColor,
             afterColor,
             previewZoomScale,
-            beforeImage: beforeImage.src,
-            afterImage: afterImage.src,
-            beforePose: projectPose(beforePose),
-            afterPose: projectPose(afterPose)
+            beforeImage: beforeImage?.src ?? null,
+            afterImage: afterImage?.src ?? null,
+            beforePose: beforePose ? projectPose(beforePose) : null,
+            afterPose: afterPose ? projectPose(afterPose) : null
         };
         const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
         if (blob.size > MAX_PROJECT_BYTES) {
@@ -176,6 +180,7 @@ function saveData() {
 }
 
 function decodeProjectImage(src) {
+    if (!src) return Promise.resolve(null);
     return new Promise((resolve, reject) => {
         const image = new Image();
         image.onload = () => {
@@ -224,7 +229,8 @@ async function loadData(event) {
     cancelPendingCaptureImages();
     restoreProject(data, before, after);
     if (!data.beforePose || !data.afterPose) {
-        showStatus('画像を読み込みました。姿勢の分析を開始してください。', 'info');
+        if (!before || !after) updateAnalyzeButton();
+        else showStatus('画像を読み込みました。姿勢の分析を開始してください。', 'info');
     } else {
         showStatus('プロジェクトを読み込みました', 'success');
     }
@@ -263,8 +269,8 @@ function restoreProject(data, before, after) {
     afterImageSrc = data.afterPose ? after.src : null;
     beforePose = data.beforePose;
     afterPose = data.afterPose;
-    showPreviewThumbnail(before.src, 'previewBefore');
-    showPreviewThumbnail(after.src, 'previewAfter');
+    showPreviewThumbnail(before?.src, 'previewBefore');
+    showPreviewThumbnail(after?.src, 'previewAfter');
     syncProjectControls();
     syncReportMetadata();
     updateAnalyzeButton();

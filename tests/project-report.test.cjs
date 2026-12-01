@@ -121,7 +121,7 @@ test('loading B updates the entire report and round-trips its settings and edite
     assert.equal(app.field('previewDate').textContent, '2026年12月1日');
     assert.equal(app.field('previewTitle').textContent, '新しいレポート');
     assert.match(app.field('previewMeasurementMode').textContent, /右側面/);
-    assert.match(app.field('previewMeasurementMode').textContent, /後屈/);
+    assert.match(app.field('previewMeasurementMode').textContent, /肩–耳–目の角度/);
     assert.equal(app.field('sagittalModeCard').style.display, 'block');
     assert.equal(app.field('cervicalDetailSettings').style.display, 'block');
     assert.equal(app.field('showCervicalMetrics').checked, false);
@@ -137,6 +137,23 @@ test('loading B updates the entire report and round-trips its settings and edite
     assert.equal(archive.beforePose.poseLandmarks[12].manuallyAdjusted, true);
     assert.equal(archive.beforePose.automaticLandmarks[12].x, 0.4);
     assert.match(app.downloads[0].filename, /テスト B_20261201\.json$/);
+});
+
+test('draft with only a Before photo can be saved and reopened', async () => {
+    const app = makeApp();
+    await app.load(savedProject({ afterImage: null, beforePose: null, afterPose: null }));
+    assert.equal(app.run('beforeImage.src'), beforeSrc);
+    assert.equal(app.run('afterImage'), null);
+    assert.equal(app.hooks.resultsDrawn, 0);
+    app.run('saveData()');
+    const archive = JSON.parse(await app.downloads[0].blob.text());
+    assert.equal(archive.beforeImage, beforeSrc);
+    assert.equal(archive.afterImage, null);
+    assert.equal(archive.beforePose, null);
+    const reopened = makeApp();
+    await reopened.load(archive);
+    assert.equal(reopened.run('beforeImage.src'), beforeSrc);
+    assert.equal(reopened.run('afterImage'), null);
 });
 
 test('invalid files do not overwrite loaded images or metadata, even after one valid image decodes', async () => {
