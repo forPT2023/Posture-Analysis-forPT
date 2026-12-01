@@ -668,91 +668,61 @@ input[type="range"]::-moz-range-thumb {
     color: var(--text-dark);
 }
 
-.metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+.metrics-table {
+    width: 100%;
+    table-layout: auto;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
 }
 
-.metric-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 6px 10px;
-    background: var(--white);
+.metrics-table th,
+.metrics-table td {
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--border-color);
+    text-align: right;
+    vertical-align: top;
+}
+
+.metrics-table th:first-child {
+    text-align: left;
+}
+
+.metrics-table tbody th {
+    font-weight: 500;
+}
+
+.metrics-table td {
+    white-space: nowrap;
+}
+
+.metric-axis,
+.metric-status {
+    display: block;
+    font-size: 0.72em;
+    color: var(--text-medium);
+}
+
+.metrics-footnote {
+    margin: 4px 0 0;
+    font-size: 0.72rem;
+    line-height: 1.3;
+    color: var(--text-medium);
+}
+
+.metric-edit-btn {
+    display: block;
+    margin-top: 6px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid currentColor;
     border-radius: 6px;
-    border: 1px solid var(--border-color);
-    font-size: 0.85rem;
-}
-
-.metric-label {
-    font-weight: 500;
+    background: var(--white);
     color: var(--text-dark);
-}
-
-.metric-value {
-    font-weight: 600;
-    color: var(--primary-color);
-}
-
-.metric-value.improved {
-    color: var(--success-color);
-}
-
-.metric-value.unchanged {
-    color: var(--text-medium);
-}
-
-.improvement-badge {
-    background: var(--success-color);
-    color: white;
-    padding: 2px 8px;
-    border-radius: 12px;
-    font-size: 0.75rem;
-    margin-left: 5px;
-    display: inline-block;
-}
-
-.status-badge {
-    background: var(--primary-color);
-    color: white;
-    padding: 2px 8px;
-    border-radius: 12px;
-    font-size: 0.75rem;
-    margin-left: 5px;
-    display: inline-block;
-}
-
-.metrics-message {
-    padding: 15px;
-    background: rgba(33, 150, 243, 0.1);
-    border-radius: 8px;
-    text-align: center;
-}
-
-.metrics-message p {
-    margin: 0;
-    color: var(--text-medium);
-    font-size: 0.9rem;
-}
-
-.metrics-disclaimer {
-    margin-top: 15px;
-    padding: 12px 15px;
-    background: rgba(255, 152, 0, 0.08);
-    border-left: 3px solid #FF9800;
-    border-radius: 4px;
-    font-size: 0.8rem;
-    color: #666;
-}
-
-.metrics-disclaimer p {
-    margin: 0;
-    line-height: 1.5;
-}
-
-.metrics-disclaimer p:first-child {
-    color: #E65100;
-    font-weight: 500;
+    font: inherit;
+    font-size: 0.76rem;
+    cursor: pointer;
 }
 
 /* レスポンシブデザイン */
@@ -951,9 +921,13 @@ input[type="range"]::-moz-range-thumb {
         font-size: 0.8rem !important;
     }
     
-    .preview-canvas .metric-item {
-        font-size: 0.7rem !important;
-        padding: 4px 6px !important;
+    .metrics-table {
+        font-size: 0.72rem;
+    }
+
+    .metrics-table th,
+    .metrics-table td {
+        padding: 3px 4px;
     }
     
     .plane-selection {
@@ -961,12 +935,6 @@ input[type="range"]::-moz-range-thumb {
     }
     
     /* スマホ: 比較エリアは基本設定を継承 */
-    
-    /* スマホでの数値データグリッド */
-    .metrics-grid {
-        grid-template-columns: 1fr !important;
-        gap: 8px;
-    }
     
     /* スマホでのドキュメントヘッダー */
     .document-title {
@@ -992,13 +960,6 @@ input[type="range"]::-moz-range-thumb {
         font-size: 0.8rem;
     }
     
-    .metric-item {
-        padding: 5px 8px;
-        font-size: 0.75rem;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 3px;
-    }
 }
 
 /* ==================== モーダル ==================== */
@@ -1173,10 +1134,26 @@ input[type="range"]::-moz-range-thumb {
     color: var(--primary-color);
 }
 
+.landmark-editor-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    color: var(--text-dark);
+    font-size: 0.9rem;
+}
+
+.landmark-editor-tools select {
+    min-height: 36px;
+    padding: 4px 8px;
+    font: inherit;
+}
+
 #landmarkCanvas {
     max-width: 100%;
     max-height: 500px;
-    cursor: pointer;
+    touch-action: none;
+    cursor: grab;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
@@ -1187,7 +1164,7 @@ input[type="range"]::-moz-range-thumb {
     padding: 12px;
     background: #FFF3E0;
     border-radius: 8px;
-    color: #F57C00;
+    color: #783600;
     font-size: 0.9rem;
 }
 

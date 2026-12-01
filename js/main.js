@@ -8,20 +8,7 @@
 const APP_VERSION = '14.0.0';
 const DEBUG_MODE = false; // 本番環境ではfalse
 
-// ROM（後屈可動域）判定基準
-const ROM_THRESHOLDS = {
-    EXCELLENT: 60,    // 優良可動域
-    NORMAL: 50,       // 正常可動域
-    MILD: 40,         // 軽度制限
-    MODERATE: 25      // 中等度制限（これ未満は重度）
-};
-
-// アライメント角度判定基準
-const ALIGNMENT_THRESHOLDS = {
-    NORMAL: 15,       // 正常
-    MILD: 30,         // 軽度前方偏位
-    MODERATE: 45      // 中等度前方偏位（これ以上は重度）
-};
+const MEASUREMENTS_NOTE = '写真上の参考値です。撮影条件が異なる場合は単純に比較できません。';
 
 // 色定義
 const COLORS = {
@@ -117,8 +104,6 @@ let imageTransform = {
 let editingLandmarks = null;
 let editingTab = 'before'; // 'before' or 'after'
 let originalLandmarks = null;
-let isDraggingLandmark = false;
-let draggedLandmarkIndex = -1;
 
 let pose = null;
 let analysisInProgress = false;
@@ -1015,8 +1000,9 @@ function displayResults() {
     // 比較エリアを生成
     generateComparisonArea();
     
-    // 数値データを生成（常に呼び出して、内部で表示/非表示を制御）
     generateMetrics();
+    syncReportMetadata();
+    if (typeof updateCaptureQuality === 'function') updateCaptureQuality();
     
     // ランドマーク編集ボタンを表示
     const editLandmarksBtn = document.getElementById('editLandmarksBtn');
@@ -1109,11 +1095,6 @@ function drawComparisonCanvas(canvasId, image, poseResults, color) {
         console.log('⚠️ 元画像なし、解析画像を使用:', displayImage.width, 'x', displayImage.height);
     }
     
-    // MediaPipe解析画像とのスケール比を計算（座標変換用）
-    const scaleX = displayImage.width / image.width;
-    const scaleY = displayImage.height / image.height;
-    console.log('📐 座標スケール比:', scaleX.toFixed(3), 'x', scaleY.toFixed(3));
-    
     // レイアウトに応じてCanvasの最大サイズを設定
     // 画像比率: 3:4 (横:縦) = 0.75
     // A4サイズ: 横向き297x210mm、縦向き210x297mm
@@ -1178,167 +1159,24 @@ function drawComparisonCanvas(canvasId, image, poseResults, color) {
     if (selectedPlane === 'sagittal' && cervicalModeEnabled) {
         // 頸部モード: 頸部マーカーのみ描画（全身骨格線は描画しない）
         if (poseResults && poseResults.poseLandmarks && (enableAlignment || enableROM)) {
-            drawSagittalAnalysisScaled(ctx, poseResults.poseLandmarks, width, height, color, scaleX, scaleY, displayRatio);
+            drawSagittalAnalysisScaled(ctx, poseResults.poseLandmarks, width, height);
         }
     } else {
         // 全身モード: 全身骨格線のみ描画（矢状面マーカーは表示しない）
         if (showSkeleton && poseResults && poseResults.poseLandmarks) {
-            drawSkeletonScaled(ctx, poseResults.poseLandmarks, width, height, color, scaleX, scaleY, displayRatio);
+            drawSkeletonScaled(ctx, poseResults.poseLandmarks, width, height, color);
         }
+    }
+
+    if (poseResults?.poseLandmarks) {
+        drawMeasurementWarnings(ctx, poseResults.poseLandmarks, width, height);
     }
 }
 
-function drawSkeleton(ctx, landmarks, canvasWidth, canvasHeight, color) {
+function drawSkeletonScaled(ctx, landmarks, canvasWidth, canvasHeight, color) {
     // 📐 矢状面の基準線を最初に描画（最背面）
     if (selectedPlane === 'sagittal' && showReferenceLine) {
-        drawReferenceLine(ctx, landmarks, canvasWidth, canvasHeight);
-    }
-    
-    // MediaPipe Pose の関節接続定義
-    let connections;
-    
-    if (selectedPlane === 'frontal') {
-        // 前額面（正面）: 顔は中央（鼻）と耳のみ
-        connections = [
-            // 顔（シンプル化）
-            [0, 7], [0, 8],  // 鼻→左右の耳
-            // 体幹
-            [11, 12], [11, 13], [13, 15], [15, 17], [15, 19], [15, 21], [17, 19],
-            [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
-            [11, 23], [12, 24], [23, 24],
-            // 左脚
-            [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
-            // 右脚
-            [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]
-        ];
-    } else {
-        // 矢状面（側面）: ユーザーが選択した側を表示
-        // facingSide: 'right' = 右側面測定（右側のランドマークを使用）
-        // facingSide: 'left' = 左側面測定（左側のランドマークを使用）
-        const isRightSide = facingSide === 'right';
-        
-        console.log(`🎨 drawSkeleton: 矢状面モード, 選択側面=${facingSide}, 描画側=${isRightSide ? '右側' : '左側'}`);
-        
-        if (isRightSide) {
-            // 右側面測定: 右側の骨格線を描画
-            connections = [
-                // 頭部ガイド
-                [8, 12],   // 右耳→右肩
-                // 体幹（右側）
-                [12, 24],  // 右肩→右腰
-                // 右脚
-                [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]
-            ];
-        } else {
-            // 左側面測定: 左側の骨格線を描画
-            connections = [
-                // 頭部ガイド
-                [7, 11],   // 左耳→左肩
-                // 体幹（左側）
-                [11, 23],  // 左肩→左腰
-                // 左脚
-                [23, 25], [25, 27], [27, 29], [29, 31], [27, 31]
-            ];
-        }
-    }
-    
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    
-    // 線を描画
-    let drawnLines = 0;
-    // 🔧 前額面・矢状面ともにvisibilityしきい値を0.3に統一（検出率向上）
-    const visibilityThreshold = DRAW_CONFIG.VISIBILITY_THRESHOLD;
-    
-    // デバッグ: 前額面の主要ランドマークのvisibilityを確認
-    if (selectedPlane === 'frontal') {
-        const importantLandmarks = {
-            '左肩(11)': landmarks[11],
-            '右肩(12)': landmarks[12],
-            '左肘(13)': landmarks[13],
-            '右肘(14)': landmarks[14],
-            '左手首(15)': landmarks[15],
-            '右手首(16)': landmarks[16],
-            '左腰(23)': landmarks[23],
-            '右腰(24)': landmarks[24],
-            '左膝(25)': landmarks[25],
-            '右膝(26)': landmarks[26],
-            '左足首(27)': landmarks[27],
-            '右足首(28)': landmarks[28]
-        };
-        
-        Object.entries(importantLandmarks).forEach(([name, landmark]) => {
-            if (landmark) {
-                const vis = landmark.visibility.toFixed(2);
-                const status = landmark.visibility > visibilityThreshold ? '✅' : '❌';
-                console.log(`  ${status} ${name}: ${vis}`);
-            } else {
-                console.log(`  ❌ ${name}: なし`);
-            }
-        });
-    }
-    
-    connections.forEach(([start, end]) => {
-        const startPoint = landmarks[start];
-        const endPoint = landmarks[end];
-        
-        if (startPoint && endPoint && 
-            startPoint.visibility > visibilityThreshold && 
-            endPoint.visibility > visibilityThreshold) {
-            ctx.beginPath();
-            ctx.moveTo(startPoint.x * canvasWidth, startPoint.y * canvasHeight);
-            ctx.lineTo(endPoint.x * canvasWidth, endPoint.y * canvasHeight);
-            ctx.stroke();
-            drawnLines++;
-        }
-    });
-    
-    
-    // 関節点を描画（connectionsに含まれるポイントのみ）
-    ctx.fillStyle = color;
-    const pointsToShow = new Set();
-    connections.forEach(([start, end]) => {
-        pointsToShow.add(start);
-        pointsToShow.add(end);
-    });
-    
-    // 顔の不要なポイントを除外（目と口を除外し、鼻と耳のみ表示）
-    const facePointsToExclude = new Set([1, 2, 3, 4, 5, 6, 9, 10]);
-    
-    // デバッグ: 顔のポイントで何が描画されるか
-    const facePointsDrawn = Array.from(pointsToShow).filter(i => i <= 10 && !facePointsToExclude.has(i));
-    
-    // デバッグ: 描画されるポイントの総数
-    let drawnPoints = 0;
-    landmarks.forEach((landmark, index) => {
-        if (pointsToShow.has(index) && !facePointsToExclude.has(index) && landmark.visibility > visibilityThreshold) {
-            drawnPoints++;
-        }
-    });
-    
-    landmarks.forEach((landmark, index) => {
-        // connectionsに含まれ、顔の不要ポイントでなく、visibilityが高い場合のみ描画
-        // 矢状面・前額面ともに同じしきい値を使用
-        if (pointsToShow.has(index) && !facePointsToExclude.has(index) && landmark.visibility > visibilityThreshold) {
-            const x = landmark.x * canvasWidth;
-            const y = landmark.y * canvasHeight;
-            
-            ctx.beginPath();
-            ctx.arc(x, y, lineWidth * 1.5, 0, 2 * Math.PI);
-            ctx.fill();
-        }
-    });
-    
-    // 矢状面分析の描画はdrawComparisonCanvas内で独立して実行される
-}
-
-// スケーリング版のdrawSkeleton（高解像度画像用）
-function drawSkeletonScaled(ctx, landmarks, canvasWidth, canvasHeight, color, scaleX, scaleY, displayRatio) {
-    // 📐 矢状面の基準線を最初に描画（最背面）
-    if (selectedPlane === 'sagittal' && showReferenceLine) {
-        drawReferenceLineScaled(ctx, landmarks, canvasWidth, canvasHeight, scaleX, scaleY, displayRatio);
+        drawReferenceLineScaled(ctx, landmarks, canvasWidth, canvasHeight);
     }
     
     // MediaPipe Pose の関節接続定義
@@ -1376,16 +1214,12 @@ function drawSkeletonScaled(ctx, landmarks, canvasWidth, canvasHeight, color, sc
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     
-    const visibilityThreshold = DRAW_CONFIG.VISIBILITY_THRESHOLD;
-    
     // 線を描画（座標をスケーリング）
     connections.forEach(([start, end]) => {
         const startPoint = landmarks[start];
         const endPoint = landmarks[end];
         
-        if (startPoint && endPoint && 
-            startPoint.visibility > visibilityThreshold && 
-            endPoint.visibility > visibilityThreshold) {
+        if (isUsableLandmark(startPoint) && isUsableLandmark(endPoint)) {
             ctx.beginPath();
             // 座標変換: MediaPipe正規化座標(0-1) → 表示座標(canvas上のピクセル)
             // canvasWidthとcanvasHeightは既に表示サイズなので、そのまま掛けるだけでOK
@@ -1406,7 +1240,7 @@ function drawSkeletonScaled(ctx, landmarks, canvasWidth, canvasHeight, color, sc
     const facePointsToExclude = new Set([1, 2, 3, 4, 5, 6, 9, 10]);
     
     landmarks.forEach((landmark, index) => {
-        if (pointsToShow.has(index) && !facePointsToExclude.has(index) && landmark.visibility > visibilityThreshold) {
+        if (pointsToShow.has(index) && !facePointsToExclude.has(index) && isUsableLandmark(landmark)) {
             // 座標変換: MediaPipe正規化座標(0-1) → 表示座標
             const x = landmark.x * canvasWidth;
             const y = landmark.y * canvasHeight;
@@ -1418,23 +1252,10 @@ function drawSkeletonScaled(ctx, landmarks, canvasWidth, canvasHeight, color, sc
     });
 }
 
-function drawReferenceLineScaled(ctx, landmarks, canvasWidth, canvasHeight, scaleX, scaleY, displayRatio) {
-    const leftShoulder = landmarks[11];
-    const rightShoulder = landmarks[12];
-    
-    let isLeftFront = true;
-    if (leftShoulder && rightShoulder && 
-        typeof leftShoulder.z !== 'undefined' && 
-        typeof rightShoulder.z !== 'undefined') {
-        isLeftFront = leftShoulder.z < rightShoulder.z;
-    }
-    
-    const ear = landmarks[isLeftFront ? 7 : 8];
-    
-    if (!ear || ear.visibility < 0.3) {
-        return;
-    }
-    
+function drawReferenceLineScaled(ctx, landmarks, canvasWidth, canvasHeight) {
+    const ear = landmarks[getSagittalLandmarkIndices().ear];
+    if (!isUsableLandmark(ear)) return;
+
     // 座標変換: MediaPipe正規化座標(0-1) → 表示座標
     const x = ear.x * canvasWidth;
     
@@ -1451,44 +1272,20 @@ function drawReferenceLineScaled(ctx, landmarks, canvasWidth, canvasHeight, scal
     ctx.restore();
 }
 
-function drawSagittalAnalysisScaled(ctx, landmarks, canvasWidth, canvasHeight, color, scaleX, scaleY, displayRatio) {
-    // スケーリング版の矢状面分析描画
-    // 高解像度画像用の座標変換を適用
-    console.log('🔍 drawSagittalAnalysisScaled 呼び出し: facingSide =', facingSide, 'cervicalModeEnabled =', cervicalModeEnabled);
-    
-    // 頸部モードの場合のみ enableAlignment/enableROM をチェック
-    if (cervicalModeEnabled && !enableAlignment && !enableROM) {
-        console.log('   → 頸部モードだが測定項目が未選択のため描画スキップ');
-        return;
-    }
-    
-    console.log('   → 矢状面マーカーを描画します（高解像度）');
-    
-    // ユーザーが選択した撮影側面を使用
-    const isRightSideFacing = facingSide === 'right';
-    
-    const earIdx = isRightSideFacing ? 8 : 7;
-    const shoulderIdx = isRightSideFacing ? 12 : 11;
-    const eyeIdx = isRightSideFacing ? 5 : 2;
-    
-    console.log(`📐 矢状面分析（高解像度）: 撮影側面=${facingSide}, 使用ランドマーク: 耳=${earIdx}, 肩=${shoulderIdx}, 目=${eyeIdx}`);
-    
-    const ear = landmarks[earIdx];
-    const shoulder = landmarks[shoulderIdx];
-    const eye = landmarks[eyeIdx];
-    
-    if (!ear) {
-        console.log('⚠️ 矢状面分析: 耳のランドマークが検出されませんでした');
-        return;
-    }
-    
+function drawSagittalAnalysisScaled(ctx, landmarks, canvasWidth, canvasHeight) {
+    const indices = getSagittalLandmarkIndices();
+    const ear = landmarks[indices.ear];
+    const shoulder = landmarks[indices.shoulder];
+    const eye = landmarks[indices.eye];
+    if (!isUsableLandmark(ear)) return;
+
     // 座標変換: MediaPipe正規化座標(0-1) → 表示座標
     // canvasWidthとcanvasHeightは既に表示サイズなので、そのまま掛けるだけでOK
     const earX = ear.x * canvasWidth;
     const earY = ear.y * canvasHeight;
     
     // 全身モードまたはアライメント評価モード
-    if (shoulder && (cervicalModeEnabled ? enableAlignment : true)) {
+    if (enableAlignment && isUsableLandmark(shoulder)) {
         const shoulderX = shoulder.x * canvasWidth;
         const shoulderY = shoulder.y * canvasHeight;
         
@@ -1536,50 +1333,40 @@ function drawSagittalAnalysisScaled(ctx, landmarks, canvasWidth, canvasHeight, c
         }
     }
     
-    // 後屈可動域測定モード
-    if (enableROM && eye) {
+    // 肩–耳–目の内角を構成する線。基準は水平線ではなく耳から肩への線。
+    if (enableROM && isUsableLandmark(eye) && isUsableLandmark(shoulder)) {
         const eyeX = eye.x * canvasWidth;
         const eyeY = eye.y * canvasHeight;
-        
-        // マーカー描画
+        const shoulderX = shoulder.x * canvasWidth;
+        const shoulderY = shoulder.y * canvasHeight;
+
         if (showSagittalMarkers) {
-            // 耳マーカー（アライメントと重複しないように色を変える）
-            if (!enableAlignment) {
+            for (const [x, y, fill] of [[earX, earY, '#FFD700'], [eyeX, eyeY, '#2196F3'], [shoulderX, shoulderY, '#4CAF50']]) {
                 ctx.beginPath();
-                ctx.arc(earX, earY, 5, 0, 2 * Math.PI);
-                ctx.fillStyle = '#FFD700'; // 金色
+                ctx.arc(x, y, 5, 0, 2 * Math.PI);
+                ctx.fillStyle = fill;
                 ctx.fill();
-                ctx.strokeStyle = '#FFA500';
+                ctx.strokeStyle = '#333';
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
             }
-            
-            // 目マーカー
-            ctx.beginPath();
-            ctx.arc(eyeX, eyeY, 5, 0, 2 * Math.PI);
-            ctx.fillStyle = '#2196F3'; // 青
-            ctx.fill();
-            ctx.strokeStyle = '#1565C0';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
         }
-        
-        // 測定線（耳-目）
+
         if (showSagittalLines) {
             ctx.beginPath();
-            ctx.moveTo(earX, earY);
+            ctx.moveTo(shoulderX, shoulderY);
+            ctx.lineTo(earX, earY);
             ctx.lineTo(eyeX, eyeY);
-            ctx.strokeStyle = '#FF9800'; // オレンジ
+            ctx.strokeStyle = '#FF9800';
             ctx.lineWidth = 3;
             ctx.stroke();
         }
-        
-        // 水平基準線
+
         if (showSagittalReference) {
             ctx.beginPath();
-            ctx.moveTo(0, earY);
-            ctx.lineTo(canvasWidth, earY);
-            ctx.strokeStyle = '#4CAF50'; // 緑
+            ctx.moveTo(earX, earY);
+            ctx.lineTo(earX, canvasHeight);
+            ctx.strokeStyle = '#4CAF50';
             ctx.lineWidth = 2;
             ctx.setLineDash([5, 5]);
             ctx.stroke();
@@ -1588,939 +1375,216 @@ function drawSagittalAnalysisScaled(ctx, landmarks, canvasWidth, canvasHeight, c
     }
 }
 
-function drawReferenceLine(ctx, landmarks, canvasWidth, canvasHeight) {
-    // 矢状面の重力線（Plumb Line）を描画
-    // 耳のX座標を基準に垂直線を引く
-    
-    
-    // 手前側の耳を判定
-    const leftShoulder = landmarks[11];
-    const rightShoulder = landmarks[12];
-    const leftEar = landmarks[7];
-    const rightEar = landmarks[8];
-    
-    
-    let isLeftFront = true;
-    if (leftShoulder && rightShoulder && 
-        typeof leftShoulder.z !== 'undefined' && 
-        typeof rightShoulder.z !== 'undefined') {
-        isLeftFront = leftShoulder.z < rightShoulder.z;
-    }
-    
-    const ear = landmarks[isLeftFront ? 7 : 8];  // 手前側の耳
-    
-    if (!ear) {
-        console.log('❌ 基準線: 耳のランドマークが存在しません');
-        return;
-    }
-    
-    if (ear.visibility < 0.3) {
-        console.log('⚠️ 基準線: 耳の visibility が低いため表示できません', {
-            earVisibility: ear.visibility,
-            threshold: 0.3
-        });
-        return;
-    }
-    
-    const earX = ear.x * canvasWidth;
-    
-    
-    // 基準線を描画（最背面）
+// 測定には、画像内に検出された点か、利用者が補正した点を使う。
+function isLandmarkInFrame(point) {
+    return Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+        point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1);
+}
+
+function isUsableLandmark(point) {
+    return isLandmarkInFrame(point) &&
+        (point.manuallyAdjusted === true ||
+            (Number.isFinite(point.visibility) && point.visibility >= DRAW_CONFIG.VISIBILITY_THRESHOLD));
+}
+
+function getSagittalLandmarkIndices() {
+    return facingSide === 'right'
+        ? { ear: 8, eye: 5, shoulder: 12, hip: 24, knee: 26, ankle: 28 }
+        : { ear: 7, eye: 2, shoulder: 11, hip: 23, knee: 25, ankle: 27 };
+}
+
+function getMeasurementLandmarkIndices() {
+    if (selectedPlane === 'frontal') return [0, 11, 12, 23, 24];
+    const { ear, eye, shoulder, hip, knee, ankle } = getSagittalLandmarkIndices();
+    if (!cervicalModeEnabled) return [ear, shoulder, hip, knee, ankle];
+    if (enableROM) return [ear, eye, shoulder];
+    if (enableAlignment) return [ear, shoulder];
+    return [];
+}
+
+function getMeasurementModeLabel() {
+    if (selectedPlane === 'frontal') return '前額面（正面）';
+    const side = facingSide === 'right' ? '右側面' : '左側面';
+    if (!cervicalModeEnabled) return `矢状面（${side}・全身姿勢）`;
+    const methods = [];
+    if (enableAlignment) methods.push('耳と肩の位置');
+    if (enableROM) methods.push('肩–耳–目の角度');
+    return `矢状面（${side}・頸部${methods.length ? '・' + methods.join('／') : ''}）`;
+}
+
+function areMeasurementsVisible() {
+    return selectedPlane === 'sagittal' && cervicalModeEnabled ? showCervicalMetrics : showMetrics;
+}
+
+function drawMeasurementWarnings(ctx, landmarks, width, height) {
+    if (!areMeasurementsVisible()) return;
+    const uncertainPoints = getMeasurementLandmarkIndices()
+        .map(index => landmarks[index])
+        .filter(point => isLandmarkInFrame(point) && !isUsableLandmark(point));
+    if (!uncertainPoints.length) return;
+
     ctx.save();
-    ctx.globalAlpha = 0.6;  // 半透明度を設定
-    ctx.strokeStyle = 'rgba(255, 215, 0, 1.0)';  // 金色（透明度は globalAlpha で制御）
-    ctx.lineWidth = 2;  // 視認性向上のため 2px に変更
-    ctx.setLineDash([10, 5]);  // 破線（10pxオン、5pxオフ）
-    
-    ctx.beginPath();
-    ctx.moveTo(earX, 0);           // 画面上端から
-    ctx.lineTo(earX, canvasHeight); // 画面下端まで
-    ctx.stroke();
-    
-    
-    ctx.setLineDash([]);  // 破線解除
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = '#a34f00';
+    ctx.lineWidth = 2;
+    const radius = Math.min(7, width / 10, height / 10);
+    for (const point of uncertainPoints) {
+        const x = Math.max(radius, Math.min(width - radius, point.x * width));
+        const y = Math.max(radius, Math.min(height - radius, point.y * height));
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.fillStyle = '#fff2d8';
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#783600';
+        ctx.fillText('?', x, y);
+    }
     ctx.restore();
 }
 
-// ========================================
-// 矢状面分析: 角度計算関数（メトリクス用）
-// ========================================
-function calculateAlignmentAngle(ear, shoulder) {
-    if (!ear || !shoulder) return 0;
-    
-    // 耳-肩線と垂直線の角度計算
-    const dx = shoulder.x - ear.x;
-    const dy = shoulder.y - ear.y;
-    
-    // atan2で角度計算（垂直線を基準、度数に変換）
-    let angle = Math.atan2(Math.abs(dx), Math.abs(dy)) * (180 / Math.PI);
-    
-    return angle;
+function getMeasurementDefinitions() {
+    const verticalAngle = points => angleFromVertical(points[0], points[1]);
+    const horizontalGap = points => Math.abs(points[0].x - points[1].x) * 100;
+    const verticalGap = points => Math.abs(points[0].y - points[1].y) * 100;
+    const midpoint = (left, right) => ({
+        x: (left.x + right.x) / 2,
+        y: (left.y + right.y) / 2,
+        px: (left.px + right.px) / 2,
+        py: (left.py + right.py) / 2
+    });
+
+    if (selectedPlane === 'frontal') {
+        return [
+            { label: '肩の高さ差', unit: '%', axis: '画像高', indices: [11, 12], measure: verticalGap },
+            { label: '骨盤の高さ差', unit: '%', axis: '画像高', indices: [23, 24], measure: verticalGap },
+            { label: '体幹の左右傾き', unit: '°', indices: [11, 12, 23, 24],
+                measure: ([ls, rs, lh, rh]) => angleFromVertical(midpoint(ls, rs), midpoint(lh, rh)) },
+            { label: '頭部の左右偏位', unit: '%', axis: '画像幅', indices: [0, 11, 12],
+                measure: ([nose, left, right]) => horizontalGap([nose, midpoint(left, right)]) }
+        ];
+    }
+
+    const { ear, eye, shoulder, hip, knee, ankle } = getSagittalLandmarkIndices();
+    if (cervicalModeEnabled) {
+        const definitions = [];
+        if (enableAlignment) {
+            definitions.push(
+                { label: '耳と肩を結ぶ線の傾き', unit: '°', indices: [ear, shoulder], measure: verticalAngle },
+                { label: '耳と肩の水平方向の差', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap }
+            );
+        }
+        if (enableROM) {
+            definitions.push({
+                label: '肩–耳–目の角度', unit: '°', indices: [shoulder, ear, eye],
+                measure: ([a, vertex, b]) => jointAngle(a, vertex, b)
+            });
+        }
+        return definitions;
+    }
+
+    return [
+        { label: '全身の横方向のばらつき', unit: '%', axis: '画像幅', indices: [ear, shoulder, hip, ankle],
+            measure: points => {
+                const mean = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+                return Math.sqrt(points.reduce((sum, point) => sum + (point.x - mean) ** 2, 0) / points.length) * 100;
+            } },
+        { label: '股関節–膝の傾き', unit: '°', indices: [hip, knee], measure: verticalAngle },
+        { label: '膝の内角', unit: '°', indices: [hip, knee, ankle],
+            measure: ([a, vertex, b]) => jointAngle(a, vertex, b) },
+        { label: '耳と肩の水平方向の差', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap },
+        { label: '体幹の前後傾き', unit: '°', indices: [shoulder, hip], measure: verticalAngle }
+    ];
 }
 
-function calculateROMAngle(ear, eye, shoulder) {
-    // 入力チェック：必須ランドマークが存在しない場合は0を返す
-    if (!ear || !eye || !shoulder) {
-        console.warn('⚠️ ROM計算に必要なランドマークが不足しています');
-        return 0;
-    }
-    
-    // 座標の検証（NaN, undefined, nullチェック）
-    if (typeof ear.x !== 'number' || typeof ear.y !== 'number' ||
-        typeof eye.x !== 'number' || typeof eye.y !== 'number' ||
-        typeof shoulder.x !== 'number' || typeof shoulder.y !== 'number') {
-        console.error('❌ ROM計算: 無効な座標データ', { ear, eye, shoulder });
-        return 0;
-    }
-    
-    // 頸部後屈可動域の計算（肩-耳-目の内角方式）
-    // コンセプト: 耳を頂点として、「耳→肩」と「耳→目」のベクトルがなす角度を計算
-    
-    // ベクトル1: 耳から肩へ（体幹方向）
-    const toShoulder = {
-        x: shoulder.x - ear.x,
-        y: shoulder.y - ear.y
-    };
-    
-    // ベクトル2: 耳から目へ（視線方向）
-    const toEye = {
-        x: eye.x - ear.x,
-        y: eye.y - ear.y
-    };
-    
-    // 内積を計算
-    const dotProduct = toShoulder.x * toEye.x + toShoulder.y * toEye.y;
-    
-    // 各ベクトルの長さを計算
-    const magnitudeShoulder = Math.sqrt(toShoulder.x ** 2 + toShoulder.y ** 2);
-    const magnitudeEye = Math.sqrt(toEye.x ** 2 + toEye.y ** 2);
-    
-    // ゼロベクトルチェック（ランドマークが同じ位置にある場合）
-    if (magnitudeShoulder < 0.001 || magnitudeEye < 0.001) {
-        console.warn('⚠️ ROM計算: ランドマーク間の距離が極端に小さい', {
-            earToShoulder: magnitudeShoulder,
-            earToEye: magnitudeEye
-        });
-        return 0;
-    }
-    
-    // cosθ = 内積 / (長さ1 × 長さ2)
-    const cosAngle = dotProduct / (magnitudeShoulder * magnitudeEye);
-    
-    // cosAngleを-1～1の範囲にクランプ（浮動小数点誤差対策）
-    const clampedCosAngle = Math.max(-1, Math.min(1, cosAngle));
-    
-    // arccos で角度（ラジアン）を取得
-    const angleRad = Math.acos(clampedCosAngle);
-    
-    // ラジアンから度に変換
-    const internalAngle = angleRad * (180 / Math.PI);
-    
-    // 正面姿勢の基準角度（キャリブレーション値）
-    // 解剖学的に、正面姿勢では肩-耳-目の内角は約90-100度
-    const neutralAngle = 95;
-    
-    // 後屈角度 = 測定した内角 - 正面姿勢の基準角度
-    const romAngle = internalAngle - neutralAngle;
-    
-    // デバッグログ（開発時のみ）
-    if (typeof debugMode !== 'undefined' && debugMode) {
-        console.log('🔍 ROM詳細計算:', {
-            肩耳目の内角: internalAngle.toFixed(1) + '度',
-            正面基準角度: neutralAngle + '度',
-            後屈角度: romAngle.toFixed(1) + '度',
-            座標: {
-                ear: `(${ear.x.toFixed(3)}, ${ear.y.toFixed(3)})`,
-                eye: `(${eye.x.toFixed(3)}, ${eye.y.toFixed(3)})`,
-                shoulder: `(${shoulder.x.toFixed(3)}, ${shoulder.y.toFixed(3)})`
-            }
-        });
-    }
-    
-    // 範囲チェック：異常値の検出
-    if (romAngle < -90 || romAngle > 180) {
-        console.warn('⚠️ ROM計算: 異常な角度が検出されました', {
-            内角: internalAngle,
-            ROM角度: romAngle
-        });
-    }
-    
-    // 0～90度に制限（負の値は0、90度超は90度）
-    const clampedROM = Math.max(0, Math.min(90, romAngle));
-    
-    return clampedROM;
+function angleFromVertical(a, b) {
+    const dx = b.px - a.px;
+    const dy = b.py - a.py;
+    if (Math.hypot(dx, dy) < 1) return null;
+    return Math.atan2(Math.abs(dx), Math.abs(dy)) * 180 / Math.PI;
 }
 
-// ========================================
-// 追加の計算関数（姿勢改善指標用）
-// ========================================
+function jointAngle(a, vertex, b) {
+    const firstX = a.px - vertex.px;
+    const firstY = a.py - vertex.py;
+    const secondX = b.px - vertex.px;
+    const secondY = b.py - vertex.py;
+    if (Math.hypot(firstX, firstY) < 1 || Math.hypot(secondX, secondY) < 1) return null;
 
-/**
- * 標準偏差を計算する関数
- * @param {Array} values - 数値の配列
- * @returns {number} 標準偏差
- */
-function calculateStandardDeviation(values) {
-    if (!values || values.length === 0) return 0;
-    
-    // 平均値を計算
-    const mean = values.reduce((sum, val) => sum + val, 0) / values.length;
-    
-    // 分散を計算
-    const variance = values.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) / values.length;
-    
-    // 標準偏差は分散の平方根
-    return Math.sqrt(variance);
+    const cross = firstX * secondY - firstY * secondX;
+    const dot = firstX * secondX + firstY * secondY;
+    return Math.atan2(Math.abs(cross), dot) * 180 / Math.PI;
 }
 
-/**
- * 関節角度を計算する関数（3点から角度を算出）
- * @param {Object} point1 - 第1点（例：腰）
- * @param {Object} point2 - 第2点（例：膝）- 角度の頂点
- * @param {Object} point3 - 第3点（例：足首）
- * @returns {number} 角度（度）
- */
-function calculateJointAngle(point1, point2, point3) {
-    if (!point1 || !point2 || !point3) return null;
-    
-    // ベクトル1: point2からpoint1へ
-    const v1 = {
-        x: point1.x - point2.x,
-        y: point1.y - point2.y
-    };
-    
-    // ベクトル2: point2からpoint3へ
-    const v2 = {
-        x: point3.x - point2.x,
-        y: point3.y - point2.y
-    };
-    
-    // 内積
-    const dot = v1.x * v2.x + v1.y * v2.y;
-    
-    // ベクトルの大きさ
-    const mag1 = Math.sqrt(v1.x * v1.x + v1.y * v1.y);
-    const mag2 = Math.sqrt(v2.x * v2.x + v2.y * v2.y);
-    
-    // コサイン値から角度を計算
-    const cosAngle = dot / (mag1 * mag2);
-    
-    // acosで角度を取得（ラジアンから度に変換）
-    const angle = Math.acos(Math.max(-1, Math.min(1, cosAngle))) * (180 / Math.PI);
-    
-    return angle;
+function measurePhoto(definition, landmarks, image) {
+    const width = image?.naturalWidth || image?.width;
+    const height = image?.naturalHeight || image?.height;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+
+    const points = definition.indices.map(index => landmarks?.[index]);
+    if (!points.every(isUsableLandmark)) return null;
+
+    // MediaPipe normalizes x by image width and y by height. Restore pixel geometry for angles.
+    return definition.measure(points.map(({ x, y }) => ({ x, y, px: x * width, py: y * height })));
 }
 
-// ========================================
-// 矢状面分析: アライメント評価
-// ========================================
-function calculateAlignment(landmarks, side) {
-    // 使用するランドマークを選択
-    const earIdx = side === 'left' ? 7 : 8;
-    const shoulderIdx = side === 'left' ? 11 : 12;
-    
-    const ear = landmarks[earIdx];
-    const shoulder = landmarks[shoulderIdx];
-    
-    if (!ear || !shoulder) {
-        return null;
-    }
-    
-    // 耳-肩線と垂直線の角度計算
-    const dx = shoulder.x - ear.x;
-    const dy = shoulder.y - ear.y;
-    
-    // atan2で角度計算（垂直線を基準、度数に変換）
-    let angle = Math.atan2(dx, dy) * (180 / Math.PI);
-    
-    // 絶対値を取得（前方偏位の大きさ）
-    angle = Math.abs(angle);
-    
-    // 水平距離（mm換算: 1px ≈ 0.26mm at 96dpi、画像の実際のスケールに依存）
-    // ここでは簡易的にピクセル値をそのまま使用
-    const distance = Math.abs(dx);
-    
-    return { angle, distance };
+function calculateMetrics(beforeLandmarks, afterLandmarks, firstImage = beforeImage, secondImage = afterImage) {
+    return getMeasurementDefinitions().map(definition => ({
+        label: definition.label,
+        unit: definition.unit,
+        axis: definition.axis,
+        before: measurePhoto(definition, beforeLandmarks, firstImage),
+        after: measurePhoto(definition, afterLandmarks, secondImage)
+    }));
 }
 
-// ========================================
-// 矢状面分析: 後屈可動域測定
-// ========================================
-function calculateROM(landmarks, side) {
-    // 使用するランドマークを選択
-    const earIdx = side === 'left' ? 7 : 8;
-    const eyeIdx = side === 'left' ? 2 : 5; // 外側の目を使用
-    
-    const ear = landmarks[earIdx];
-    const eye = landmarks[eyeIdx];
-    
-    if (!ear || !eye) {
-        return null;
+function generateMetricHTML(metric) {
+    const before = Number.isFinite(metric.before) ? Number(metric.before.toFixed(1)) : null;
+    const after = Number.isFinite(metric.after) ? Number(metric.after.toFixed(1)) : null;
+    const delta = before === null || after === null ? null : after - before;
+    const missing = '<span aria-label="測定不可">—</span>';
+    const format = value => value === null ? missing : `${value.toFixed(1)}${metric.unit}`;
+    let deltaLabel = '判定保留';
+    if (delta !== null) {
+        const difference = delta === 0 ? '0.0' : `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`;
+        const deltaUnit = metric.unit === '%' ? 'pt' : metric.unit;
+        deltaLabel = delta === 0
+            ? `${difference}${deltaUnit}<span class="metric-status">表示上は同じ</span>`
+            : `${difference}${deltaUnit}`;
     }
-    
-    // 耳-目線と水平線の角度計算
-    const dx = eye.x - ear.x;
-    const dy = eye.y - ear.y;
-    
-    // 水平線からの角度（度数）
-    // atan2(dy, dx)で水平線を基準とした角度
-    let angle = Math.atan2(-dy, dx) * (180 / Math.PI);
-    
-    // 0-180度の範囲に正規化
-    if (angle < 0) angle += 180;
-    
-    // 左側面の場合は180度から引く（右側面と統一）
-    if (side === 'left') {
-        angle = 180 - angle;
-    }
-    
-    return angle;
-}
-
-// ========================================
-// 矢状面分析: ビジュアル描画
-// ========================================
-function drawSagittalAnalysis(ctx, landmarks, canvasWidth, canvasHeight, color) {
-    console.log('🔍 drawSagittalAnalysis 呼び出し: facingSide =', facingSide, 'cervicalModeEnabled =', cervicalModeEnabled);
-    
-    // 頸部モードの場合のみ enableAlignment/enableROM をチェック
-    if (cervicalModeEnabled && !enableAlignment && !enableROM) {
-        console.log('   → 頸部モードだが測定項目が未選択のため描画スキップ');
-        return;
-    }
-    
-    // 全身モードの場合は常に矢状面マーカーを描画
-    console.log('   → 矢状面マーカーを描画します');
-    
-    // ユーザーが選択した撮影側面を使用（医療標準）
-    // facingSide: 'right' = 右側面撮影（身体の右側を測定）, 'left' = 左側面撮影（身体の左側を測定）
-    const isRightSideFacing = facingSide === 'right';
-    
-    // 撮影側面に応じてランドマークを選択
-    // 右側面撮影: 右耳(8), 右肩(12), 右目(5)
-    // 左側面撮影: 左耳(7), 左肩(11), 左目(2)
-    const earIdx = isRightSideFacing ? 8 : 7;
-    const shoulderIdx = isRightSideFacing ? 12 : 11;
-    const eyeIdx = isRightSideFacing ? 5 : 2;
-    
-    console.log(`📐 矢状面分析: 撮影側面=${facingSide}, 使用ランドマーク: 耳=${earIdx}, 肩=${shoulderIdx}, 目=${eyeIdx}`);
-    
-    const ear = landmarks[earIdx];
-    const shoulder = landmarks[shoulderIdx];
-    const eye = landmarks[eyeIdx];
-    
-    if (!ear) {
-        console.log('⚠️ 矢状面分析: 耳のランドマークが検出されませんでした');
-        return;
-    }
-    
-    const earX = ear.x * canvasWidth;
-    const earY = ear.y * canvasHeight;
-    
-    // 全身モードまたはアライメント評価モード
-    if (shoulder && (cervicalModeEnabled ? enableAlignment : true)) {
-        const shoulderX = shoulder.x * canvasWidth;
-        const shoulderY = shoulder.y * canvasHeight;
-        
-        // マーカー描画
-        if (showSagittalMarkers) {
-            // 耳マーカー
-            ctx.beginPath();
-            ctx.arc(earX, earY, 5, 0, 2 * Math.PI);
-            ctx.fillStyle = '#FFD700'; // 金色
-            ctx.fill();
-            ctx.strokeStyle = '#FFA500';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            
-            // 肩マーカー
-            ctx.beginPath();
-            ctx.arc(shoulderX, shoulderY, 5, 0, 2 * Math.PI);
-            ctx.fillStyle = '#4CAF50'; // 緑
-            ctx.fill();
-            ctx.strokeStyle = '#2E7D32';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-        }
-        
-        // 測定線（耳-肩）
-        if (showSagittalLines) {
-            ctx.beginPath();
-            ctx.moveTo(earX, earY);
-            ctx.lineTo(shoulderX, shoulderY);
-            ctx.strokeStyle = '#FF9800'; // オレンジ
-            ctx.lineWidth = 3;
-            ctx.stroke();
-        }
-        
-        // 垂直基準線
-        if (showSagittalReference) {
-            ctx.beginPath();
-            ctx.moveTo(earX, earY);
-            ctx.lineTo(earX, canvasHeight);
-            ctx.strokeStyle = '#4CAF50'; // 緑
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 5]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-        }
-    }
-    
-    // 後屈可動域測定モード
-    if (enableROM && eye) {
-        const eyeX = eye.x * canvasWidth;
-        const eyeY = eye.y * canvasHeight;
-        
-        // マーカー描画
-        if (showSagittalMarkers) {
-            // 耳マーカー（アライメントと重複しないように色を変える）
-            if (!enableAlignment) {
-                ctx.beginPath();
-                ctx.arc(earX, earY, 5, 0, 2 * Math.PI);
-                ctx.fillStyle = '#FFD700'; // 金色
-                ctx.fill();
-                ctx.strokeStyle = '#FFA500';
-                ctx.lineWidth = 1.5;
-                ctx.stroke();
-            }
-            
-            // 目マーカー
-            ctx.beginPath();
-            ctx.arc(eyeX, eyeY, 5, 0, 2 * Math.PI);
-            ctx.fillStyle = '#2196F3'; // 青
-            ctx.fill();
-            ctx.strokeStyle = '#1565C0';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-        }
-        
-        // 測定線（耳-目）
-        if (showSagittalLines) {
-            ctx.beginPath();
-            ctx.moveTo(earX, earY);
-            ctx.lineTo(eyeX, eyeY);
-            ctx.strokeStyle = '#FF9800'; // オレンジ
-            ctx.lineWidth = 3;
-            ctx.stroke();
-        }
-        
-        // 水平基準線
-        if (showSagittalReference) {
-            ctx.beginPath();
-            ctx.moveTo(0, earY);
-            ctx.lineTo(canvasWidth, earY);
-            ctx.strokeStyle = '#4CAF50'; // 緑
-            ctx.lineWidth = 2;
-            ctx.setLineDash([5, 5]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-        }
-    }
+    const axisLabel = metric.axis ? `<span class="metric-axis">対${metric.axis}</span>` : '';
+    return `<tr><th scope="row">${metric.label}${axisLabel}</th><td>${format(before)}</td><td>${format(after)}</td><td>${deltaLabel}</td></tr>`;
 }
 
 function generateMetrics() {
-    if (!beforePose || !afterPose) return;
-    
     const metricsArea = document.getElementById('metricsArea');
     if (!metricsArea) return;
-    
-    // 既存のコンテンツをクリア
-    metricsArea.innerHTML = '';
-    
-    // 矢状面モードかつ頸部モードがONの場合は、showCervicalMetricsで制御
-    // それ以外（前額面モードまたは矢状面デフォルトモード）は、showMetricsで制御
-    // 重要: cervicalModeEnabledがtrueなら、enableAlignment/enableROMの有無に関わらず頸部モード扱い
-    const isUsingCervicalMetrics = (selectedPlane === 'sagittal' && cervicalModeEnabled);
-    const shouldShowMetrics = isUsingCervicalMetrics ? showCervicalMetrics : showMetrics;
-    
-    metricsArea.style.display = shouldShowMetrics ? 'block' : 'none';
-    
-    const beforeLandmarks = beforePose.poseLandmarks;
-    const afterLandmarks = afterPose.poseLandmarks;
-    
-    // 数値計算
-    const metrics = calculateMetrics(beforeLandmarks, afterLandmarks);
-    
-    // デバッグ: 頸部モード時のmetricsを確認
-    if (selectedPlane === 'sagittal' && cervicalModeEnabled) {
-        console.log('🔍 頸部モード時のmetrics:', metrics);
-        console.log('🔍 頸部モード状態:', { cervicalModeEnabled, enableAlignment, enableROM, showCervicalMetrics });
-    }
-    
-    // HTML生成（ポジティブな結果のみ表示）
-    let planeTitle = selectedPlane === 'frontal' ? '前額面（正面）' : '矢状面（側面）';
-    
-    // 矢状面の場合は測定側面を追加
-    if (selectedPlane === 'sagittal') {
-        const sideLabel = facingSide === 'right' ? '右側面' : '左側面';
-        planeTitle = `矢状面（側面・${sideLabel}測定）`;
-    }
-    
-    // 改善された項目のみを収集（動的にmetric1〜metricNまでチェック）
-    const improvedMetrics = [];
-    const allMetrics = [];
-    
-    for (let i = 1; i <= 10; i++) {
-        const label = metrics[`metric${i}Label`];
-        const value = metrics[`metric${i}Value`];
-        const unit = metrics[`metric${i}Unit`];
-        const improved = metrics[`metric${i}Improved`];
-        const status = metrics[`metric${i}Status`];
-        
-        if (!label) break; // メトリクスが存在しない場合は終了
-        
-        const html = generateMetricHTML(label, value, unit, improved, status);
-        allMetrics.push(html);
-        
-        if (improved) {
-            improvedMetrics.push(html);
-        }
-    }
-    
-    // 改善項目がある場合は改善項目のみ表示、なければ全項目表示
-    if (improvedMetrics.length > 0) {
-        metricsArea.innerHTML = `
-            <div class="metrics-title">姿勢改善の数値データ - ${planeTitle}</div>
-            <div class="metrics-grid">
-                ${improvedMetrics.join('')}
-            </div>
-        `;
-    } else if (allMetrics.length > 0) {
-        metricsArea.innerHTML = `
-            <div class="metrics-title">姿勢変化の数値データ - ${planeTitle}</div>
-            <div class="metrics-grid">
-                ${allMetrics.join('')}
-            </div>
-            <div class="metrics-message">
-                <p>測定可能な改善は検出されませんでしたが、視覚的な変化が見られる可能性があります。</p>
-            </div>
-        `;
-    } else {
-        metricsArea.innerHTML = `
-            <div class="metrics-title">姿勢変化の数値データ - ${planeTitle}</div>
-            <div class="metrics-message">
-                <p>測定可能なデータが不足しています。別の角度からの撮影をお試しください。</p>
-            </div>
-        `;
-    }
-}
 
-function calculateMetrics(beforeLandmarks, afterLandmarks) {
-    // 🔥 重要: 前額面と矢状面で完全に分離し、不要な計算を排除
-    
-    if (selectedPlane === 'frontal') {
-        // 前額面（正面）モード専用の変数定義
-        const beforeLeftShoulder = beforeLandmarks[11];
-        const beforeRightShoulder = beforeLandmarks[12];
-        const afterLeftShoulder = afterLandmarks[11];
-        const afterRightShoulder = afterLandmarks[12];
-        const beforeLeftHip = beforeLandmarks[23];
-        const beforeRightHip = beforeLandmarks[24];
-        const afterLeftHip = afterLandmarks[23];
-        const afterRightHip = afterLandmarks[24];
-        const beforeNose = beforeLandmarks[0];
-        const afterNose = afterLandmarks[0];
-        
-        // 肩と骨盤の中心点を計算
-        const beforeShoulderCenter = {
-            x: (beforeLeftShoulder.x + beforeRightShoulder.x) / 2,
-            y: (beforeLeftShoulder.y + beforeRightShoulder.y) / 2
-        };
-        const afterShoulderCenter = {
-            x: (afterLeftShoulder.x + afterRightShoulder.x) / 2,
-            y: (afterLeftShoulder.y + afterRightShoulder.y) / 2
-        };
-        const beforeHipCenter = {
-            x: (beforeLeftHip.x + beforeRightHip.x) / 2,
-            y: (beforeLeftHip.y + beforeRightHip.y) / 2
-        };
-        const afterHipCenter = {
-            x: (afterLeftHip.x + afterRightHip.x) / 2,
-            y: (afterLeftHip.y + afterRightHip.y) / 2
-        };
-                
-        // 1. 肩の高さ差（左右差） - 小さいほど良い
-        const beforeShoulderDiff = Math.abs(beforeLeftShoulder.y - beforeRightShoulder.y) * 1000;
-        const afterShoulderDiff = Math.abs(afterLeftShoulder.y - afterRightShoulder.y) * 1000;
-        const shoulderImproved = afterShoulderDiff < beforeShoulderDiff;
-        
-        // 2. 骨盤の高さ差（左右差） - 小さいほど良い
-        const beforePelvisDiff = Math.abs(beforeLeftHip.y - beforeRightHip.y) * 1000;
-        const afterPelvisDiff = Math.abs(afterLeftHip.y - afterRightHip.y) * 1000;
-        const pelvisImproved = afterPelvisDiff < beforePelvisDiff;
-        
-        // 3. 体幹の左右傾き - 垂直に近いほど良い（0度が理想）
-        const beforeTrunkTilt = Math.abs(Math.atan2(
-            beforeShoulderCenter.x - beforeHipCenter.x,
-            beforeHipCenter.y - beforeShoulderCenter.y
-        ) * 180 / Math.PI);
-        
-        const afterTrunkTilt = Math.abs(Math.atan2(
-            afterShoulderCenter.x - afterHipCenter.x,
-            afterHipCenter.y - afterShoulderCenter.y
-        ) * 180 / Math.PI);
-        
-        const trunkImproved = afterTrunkTilt < beforeTrunkTilt;
-        
-        // 4. 頭部の左右偏位 - 中心に近いほど良い
-        const beforeHeadOffset = Math.abs(beforeNose.x - beforeShoulderCenter.x) * 1000;
-        const afterHeadOffset = Math.abs(afterNose.x - afterShoulderCenter.x) * 1000;
-        const headImproved = afterHeadOffset < beforeHeadOffset;
-        
-        return {
-            metric1Label: '肩の高さ差（左右）',
-            metric1Value: `${beforeShoulderDiff.toFixed(1)} → ${afterShoulderDiff.toFixed(1)}`,
-            metric1Unit: 'mm',
-            metric1Improved: shoulderImproved,
-            
-            metric2Label: '骨盤の高さ差（左右）',
-            metric2Value: `${beforePelvisDiff.toFixed(1)} → ${afterPelvisDiff.toFixed(1)}`,
-            metric2Unit: 'mm',
-            metric2Improved: pelvisImproved,
-            
-            metric3Label: '体幹の左右傾き',
-            metric3Value: `${beforeTrunkTilt.toFixed(1)} → ${afterTrunkTilt.toFixed(1)}`,
-            metric3Unit: '度',
-            metric3Improved: trunkImproved,
-            
-            metric4Label: '頭部の左右偏位',
-            metric4Value: `${beforeHeadOffset.toFixed(1)} → ${afterHeadOffset.toFixed(1)}`,
-            metric4Unit: 'mm',
-            metric4Improved: headImproved
-        };
-        
-    } else {
-        // 矢状面（側面）分析
-        // ユーザーが選択した撮影側面を使用（医療標準）
-        const isRightSideFacing = facingSide === 'right';
-        
-        // 右側面撮影: 右側ランドマークを使用（右耳、右肩など）
-        // 左側面撮影: 左側ランドマークを使用（左耳、左肩など）
-        const earIdx = isRightSideFacing ? 8 : 7;
-        const shoulderIdx = isRightSideFacing ? 12 : 11;
-        const hipIdx = isRightSideFacing ? 24 : 23;
-        const kneeIdx = isRightSideFacing ? 26 : 25;
-        const ankleIdx = isRightSideFacing ? 28 : 27;
-        const eyeIdx = isRightSideFacing ? 5 : 2;
-        
-        console.log(`📐 メトリクス計算: 撮影側面=${facingSide}, 使用ランドマーク: 耳=${earIdx}, 肩=${shoulderIdx}`);
-        
-        // Before/After共に同じ側のランドマークを使用
-        const beforeEar = beforeLandmarks[earIdx];
-        const beforeShoulder = beforeLandmarks[shoulderIdx];
-        const beforeHip = beforeLandmarks[hipIdx];
-        const beforeKnee = beforeLandmarks[kneeIdx];
-        const beforeAnkle = beforeLandmarks[ankleIdx];
-        const beforeEye = beforeLandmarks[eyeIdx];
-        
-        const afterEar = afterLandmarks[earIdx];
-        const afterShoulder = afterLandmarks[shoulderIdx];
-        const afterHip = afterLandmarks[hipIdx];
-        const afterKnee = afterLandmarks[kneeIdx];
-        const afterAnkle = afterLandmarks[ankleIdx];
-        const afterEye = afterLandmarks[eyeIdx];
-        
-        // ========================================
-        // 頸部モードと全身モードで完全に分離
-        // ========================================
-        
-        if (cervicalModeEnabled) {
-            // 頸部専用モード：頸部指標のみを計算・返却
-            return calculateCervicalMetrics(
-                beforeEar, beforeShoulder, beforeEye,
-                afterEar, afterShoulder, afterEye,
-                enableAlignment, enableROM
-            );
-        } else {
-            // 全身姿勢モード：全身指標のみを計算・返却
-            return calculateFullBodyMetrics(
-                beforeEar, beforeShoulder, beforeHip, beforeKnee, beforeAnkle,
-                afterEar, afterShoulder, afterHip, afterKnee, afterAnkle
-            );
-        }
-    }
-}
+    metricsArea.style.display = areMeasurementsVisible() && beforePose && afterPose ? 'block' : 'none';
+    metricsArea.replaceChildren();
+    if (metricsArea.style.display === 'none') return;
 
-// 頸部専用メトリクス計算関数（シンプル・明確）
-function calculateCervicalMetrics(beforeEar, beforeShoulder, beforeEye, afterEar, afterShoulder, afterEye, enableAlignment, enableROM) {
-    const metrics = {};
-    let metricCount = 0;
-    
-    console.log('✅ 頸部モード: 頸部指標のみを計算', { enableAlignment, enableROM });
-    
-    // デバッグ: ランドマーク座標を出力
-    console.log('🔍 Before座標:', { 
-        ear: beforeEar ? `(${beforeEar.x.toFixed(3)}, ${beforeEar.y.toFixed(3)})` : 'null',
-        shoulder: beforeShoulder ? `(${beforeShoulder.x.toFixed(3)}, ${beforeShoulder.y.toFixed(3)})` : 'null'
-    });
-    console.log('🔍 After座標:', { 
-        ear: afterEar ? `(${afterEar.x.toFixed(3)}, ${afterEar.y.toFixed(3)})` : 'null',
-        shoulder: afterShoulder ? `(${afterShoulder.x.toFixed(3)}, ${afterShoulder.y.toFixed(3)})` : 'null'
-    });
-    
-    // アライメント評価モード: 耳-肩線と垂直基準線の角度
-    if (enableAlignment && beforeEar && beforeShoulder && afterEar && afterShoulder) {
-        const beforeAlignmentAngle = calculateAlignmentAngle(beforeEar, beforeShoulder);
-        const afterAlignmentAngle = calculateAlignmentAngle(afterEar, afterShoulder);
-        
-        // 水平距離（前方偏位距離）
-        const beforeDistance = Math.abs(beforeEar.x - beforeShoulder.x) * 1000;
-        const afterDistance = Math.abs(afterEar.x - afterShoulder.x) * 1000;
-        
-        // デバッグ: 計算結果を出力
-        console.log('🔍 計算結果:', {
-            beforeAngle: beforeAlignmentAngle.toFixed(1),
-            afterAngle: afterAlignmentAngle.toFixed(1),
-            beforeDistance: beforeDistance.toFixed(1),
-            afterDistance: afterDistance.toFixed(1)
-        });
-        
-        // 改善判定
-        const angleImproved = afterAlignmentAngle < beforeAlignmentAngle;
-        const distanceImproved = afterDistance < beforeDistance;
-        
-        metricCount++;
-        metrics[`metric${metricCount}Label`] = '頭部前方偏位角度';
-        metrics[`metric${metricCount}Value`] = `${beforeAlignmentAngle.toFixed(1)} → ${afterAlignmentAngle.toFixed(1)}`;
-        metrics[`metric${metricCount}Unit`] = '度';
-        metrics[`metric${metricCount}Improved`] = angleImproved;
-        metrics[`metric${metricCount}Status`] = afterAlignmentAngle < ALIGNMENT_THRESHOLDS.NORMAL ? '正常' : 
-                                                 afterAlignmentAngle < ALIGNMENT_THRESHOLDS.MILD ? '軽度前方偏位' :
-                                                 afterAlignmentAngle < ALIGNMENT_THRESHOLDS.MODERATE ? '中等度前方偏位' : '重度前方偏位';
-        
-        metricCount++;
-        metrics[`metric${metricCount}Label`] = '頭部前方偏位距離';
-        metrics[`metric${metricCount}Value`] = `${beforeDistance.toFixed(1)} → ${afterDistance.toFixed(1)}`;
-        metrics[`metric${metricCount}Unit`] = 'mm';
-        metrics[`metric${metricCount}Improved`] = distanceImproved;
-    }
-    
-    // 後屈可動域測定モード: 頸椎伸展角度を測定
-    if (enableROM && beforeEar && beforeEye && afterEar && afterEye && beforeShoulder && afterShoulder) {
-        // Before/Afterそれぞれの後屈角度を計算
-        const beforeROMAngle = calculateROMAngle(beforeEar, beforeEye, beforeShoulder);
-        const afterROMAngle = calculateROMAngle(afterEar, afterEye, afterShoulder);
-        
-        // デバッグ: ROM角度を出力
-        console.log('🔍 ROM角度:', {
-            beforeROM: beforeROMAngle.toFixed(1) + '度',
-            afterROM: afterROMAngle.toFixed(1) + '度'
-        });
-        
-        // 改善判定（後屈角度が増加 = 可動域改善）
-        const angleImproved = afterROMAngle > beforeROMAngle;
-        
-        metricCount++;
-        metrics[`metric${metricCount}Label`] = '頭部後傾角度';
-        metrics[`metric${metricCount}Value`] = `${beforeROMAngle.toFixed(1)} → ${afterROMAngle.toFixed(1)}`;
-        metrics[`metric${metricCount}Unit`] = '度';
-        metrics[`metric${metricCount}Improved`] = angleImproved;
-        
-        // 判定基準（正常な頸椎後屈可動域は50-60度、それ以上は優良）
-        metrics[`metric${metricCount}Status`] = afterROMAngle >= ROM_THRESHOLDS.EXCELLENT ? '優良可動域' :
-                                                 afterROMAngle >= ROM_THRESHOLDS.NORMAL ? '正常可動域' :
-                                                 afterROMAngle >= ROM_THRESHOLDS.MILD ? '軽度制限' :
-                                                 afterROMAngle >= ROM_THRESHOLDS.MODERATE ? '中等度制限' : '重度制限';
-        
-        // 注意事項
-        if (beforeROMAngle < 10 && afterROMAngle < 10) {
-            console.warn('⚠️ Before/After両方の後屈角度が小さすぎます（Before: ' + beforeROMAngle.toFixed(1) + '度, After: ' + afterROMAngle.toFixed(1) + '度）。最大後屈姿勢で撮影してください。');
-        }
-        if (beforeROMAngle < 0 || afterROMAngle < 0) {
-            console.warn('⚠️ 負の角度が検出されました。前屈姿勢になっている可能性があります。');
-        }
-    }
-    
-    // チェックボックスが両方OFFの場合は警告
-    if (!enableAlignment && !enableROM) {
-        console.warn('⚠️ 頸部モードですが、測定項目が選択されていません');
-    }
-    
-    console.log('🔍 頸部メトリクス返却:', { metricCount, metricsKeys: Object.keys(metrics).filter(k => k.includes('Label')) });
-    return metrics;
-}
+    const metrics = calculateMetrics(beforePose.poseLandmarks, afterPose.poseLandmarks);
+    const hasUnavailable = metrics.some(metric => metric.before === null || metric.after === null);
+    const hasRelative = metrics.some(metric => metric.unit === '%');
+    const includesHeadAngle = selectedPlane === 'sagittal' && cervicalModeEnabled && enableROM;
+    const notes = [
+        hasRelative && '%は画像の幅または高さに対する割合、ptはパーセントポイントです。',
+        includesHeadAngle && '肩–耳–目の角度は静止画の内角です。'
+    ].filter(Boolean);
 
-// 全身姿勢メトリクス計算関数（シンプル・明確）
-function calculateFullBodyMetrics(beforeEar, beforeShoulder, beforeHip, beforeKnee, beforeAnkle, afterEar, afterShoulder, afterHip, afterKnee, afterAnkle) {
-    const metrics = {};
-    
-    console.log('✅ 全身姿勢モード: 全身指標のみを計算');
-    console.log('📍 測定側面:', facingSide === 'right' ? '右側面（右耳・右肩を使用）' : '左側面（左耳・左肩を使用）');
-    console.log('📍 Before Ear X座標:', beforeEar.x.toFixed(3), '| Before Shoulder X座標:', beforeShoulder.x.toFixed(3));
-    console.log('📍 After Ear X座標:', afterEar.x.toFixed(3), '| After Shoulder X座標:', afterShoulder.x.toFixed(3));
-    
-    // 1. 頭部前方偏位
-    const beforeHeadForward = (beforeEar.x - beforeShoulder.x) * 1000;
-    const afterHeadForward = (afterEar.x - afterShoulder.x) * 1000;
-    const headImproved = Math.abs(afterHeadForward) < Math.abs(beforeHeadForward);
-    
-    // 2. 体幹の前後傾き
-    const beforeTrunkTilt = Math.abs(Math.atan2(
-        beforeShoulder.x - beforeHip.x,
-        beforeHip.y - beforeShoulder.y
-    ) * 180 / Math.PI);
-    
-    const afterTrunkTilt = Math.abs(Math.atan2(
-        afterShoulder.x - afterHip.x,
-        afterHip.y - afterShoulder.y
-    ) * 180 / Math.PI);
-    
-    const trunkImproved = afterTrunkTilt < beforeTrunkTilt;
-    
-    // 3. 全身垂直アライメント（姿勢バランススコア）
-    let beforeAlignment = null;
-    let afterAlignment = null;
-    let alignmentImproved = false;
-    
-    if (beforeEar && beforeShoulder && beforeHip && beforeAnkle && 
-        afterEar && afterShoulder && afterHip && afterAnkle) {
-        // 各点のX座標を取得
-        const beforePoints = [beforeEar.x, beforeShoulder.x, beforeHip.x, beforeAnkle.x];
-        const afterPoints = [afterEar.x, afterShoulder.x, afterHip.x, afterAnkle.x];
-        
-        // 標準偏差を計算（値が小さいほど良い姿勢）
-        beforeAlignment = calculateStandardDeviation(beforePoints) * 1000; // mm単位
-        afterAlignment = calculateStandardDeviation(afterPoints) * 1000;
-        
-        alignmentImproved = afterAlignment < beforeAlignment;
-    }
-    
-    // 4. 骨盤の前傾/後傾角度
-    let beforePelvicTilt = null;
-    let afterPelvicTilt = null;
-    let pelvicImproved = false;
-    
-    if (beforeHip && beforeKnee && afterHip && afterKnee) {
-        // 腰-膝の線と垂直線の角度
-        beforePelvicTilt = Math.atan2(
-            beforeKnee.x - beforeHip.x,
-            beforeKnee.y - beforeHip.y
-        ) * 180 / Math.PI;
-        
-        afterPelvicTilt = Math.atan2(
-            afterKnee.x - afterHip.x,
-            afterKnee.y - afterHip.y
-        ) * 180 / Math.PI;
-        
-        // 正常範囲（10-15度）に近づくことが改善
-        const normalRange = 12.5; // 正常範囲の中央値
-        const beforeDiff = Math.abs(beforePelvicTilt - normalRange);
-        const afterDiff = Math.abs(afterPelvicTilt - normalRange);
-        pelvicImproved = afterDiff < beforeDiff;
-    }
-    
-    // 5. 膝の過伸展/屈曲角度
-    let beforeKneeAngle = null;
-    let afterKneeAngle = null;
-    let kneeImproved = false;
-    
-    if (beforeHip && beforeKnee && beforeAnkle && 
-        afterHip && afterKnee && afterAnkle) {
-        // 腰-膝-足首の角度
-        beforeKneeAngle = calculateJointAngle(beforeHip, beforeKnee, beforeAnkle);
-        afterKneeAngle = calculateJointAngle(afterHip, afterKnee, afterAnkle);
-        
-        // 180度（真っすぐ）に近づくことが改善
-        const beforeDiff = Math.abs(180 - beforeKneeAngle);
-        const afterDiff = Math.abs(180 - afterKneeAngle);
-        kneeImproved = afterDiff < beforeDiff;
-    }
-    
-    // 全身垂直アライメント（最重要なので最初に表示）
-    if (beforeAlignment !== null && afterAlignment !== null) {
-        metrics.metric1Label = '姿勢バランススコア';
-        metrics.metric1Value = `${beforeAlignment.toFixed(1)} → ${afterAlignment.toFixed(1)}`;
-        metrics.metric1Unit = 'mm';
-        metrics.metric1Improved = alignmentImproved;
-        metrics.metric1Status = afterAlignment < 25 ? '良好' : 
-                               afterAlignment < 40 ? '普通' : '要改善';
-        
-        // 骨盤角度をmetric2に
-        if (beforePelvicTilt !== null && afterPelvicTilt !== null) {
-            metrics.metric2Label = '股関節-膝アライメント角度';
-            metrics.metric2Value = `${beforePelvicTilt.toFixed(1)} → ${afterPelvicTilt.toFixed(1)}`;
-            metrics.metric2Unit = '度';
-            metrics.metric2Improved = pelvicImproved;
-            metrics.metric2Status = (afterPelvicTilt >= 10 && afterPelvicTilt <= 15) ? '良好な範囲' :
-                                    afterPelvicTilt > 20 ? '前方傾斜' :
-                                    afterPelvicTilt < 5 ? '後方傾斜' : '軽度の偏り';
-            // 注釈：この測定は股関節から膝への傾斜角度（参考値）
-        }
-        
-        // 膝角度をmetric3に
-        if (beforeKneeAngle !== null && afterKneeAngle !== null) {
-            metrics.metric3Label = '膝の角度';
-            metrics.metric3Value = `${beforeKneeAngle.toFixed(1)} → ${afterKneeAngle.toFixed(1)}`;
-            metrics.metric3Unit = '度';
-            metrics.metric3Improved = kneeImproved;
-            metrics.metric3Status = (afterKneeAngle >= 175 && afterKneeAngle <= 180) ? '正常' :
-                                    afterKneeAngle > 185 ? '反張膝' :
-                                    afterKneeAngle < 165 ? '屈曲位' : '軽度の偏り';
-        }
-        
-        // 頭部前方偏位をmetric4に
-        metrics.metric4Label = '頭部前方偏位';
-        metrics.metric4Value = `${Math.abs(beforeHeadForward).toFixed(1)} → ${Math.abs(afterHeadForward).toFixed(1)}`;
-        metrics.metric4Unit = 'mm';
-        metrics.metric4Improved = headImproved;
-        
-        // 体幹の前後傾きをmetric5に
-        metrics.metric5Label = '体幹の前後傾き';
-        metrics.metric5Value = `${beforeTrunkTilt.toFixed(1)} → ${afterTrunkTilt.toFixed(1)}`;
-        metrics.metric5Unit = '度';
-        metrics.metric5Improved = trunkImproved;
-        
-    } else {
-        // 全身アライメントが計算できない場合
-        metrics.metric1Label = '頭部前方偏位';
-        metrics.metric1Value = `${Math.abs(beforeHeadForward).toFixed(1)} → ${Math.abs(afterHeadForward).toFixed(1)}`;
-        metrics.metric1Unit = 'mm';
-        metrics.metric1Improved = headImproved;
-        
-        metrics.metric2Label = '体幹の前後傾き';
-        metrics.metric2Value = `${beforeTrunkTilt.toFixed(1)} → ${afterTrunkTilt.toFixed(1)}`;
-        metrics.metric2Unit = '度';
-        metrics.metric2Improved = trunkImproved;
-        
-        // 骨盤と膝を3,4として追加
-        if (beforePelvicTilt !== null && afterPelvicTilt !== null) {
-            metrics.metric3Label = '股関節-膝アライメント角度 ※';
-            metrics.metric3Value = `${beforePelvicTilt.toFixed(1)} → ${afterPelvicTilt.toFixed(1)}`;
-            metrics.metric3Unit = '度';
-            metrics.metric3Improved = pelvicImproved;
-            metrics.metric3Status = (afterPelvicTilt >= 10 && afterPelvicTilt <= 15) ? '良好な範囲' :
-                                    afterPelvicTilt > 20 ? '前方傾斜' :
-                                    afterPelvicTilt < 5 ? '後方傾斜' : '軽度の偏り';
-            // 注釈：この測定は股関節から膝への傾斜角度（参考値）
-        }
-        
-        if (beforeKneeAngle !== null && afterKneeAngle !== null) {
-            metrics.metric4Label = '膝の角度';
-            metrics.metric4Value = `${beforeKneeAngle.toFixed(1)} → ${afterKneeAngle.toFixed(1)}`;
-            metrics.metric4Unit = '度';
-            metrics.metric4Improved = kneeImproved;
-            metrics.metric4Status = (afterKneeAngle >= 175 && afterKneeAngle <= 180) ? '正常' :
-                                    afterKneeAngle > 185 ? '反張膝' :
-                                    afterKneeAngle < 165 ? '屈曲位' : '軽度の偏り';
-        }
-    }
-    
-    console.log('🔍 全身メトリクス返却:', { metricsKeys: Object.keys(metrics).filter(k => k.includes('Label')) });
-    return metrics;
-}
-
-function generateMetricHTML(label, value, unit, improved, status) {
-    // ポジティブな結果のみを表示する場合は改善バッジを付ける
-    const improvementBadge = improved ? '<span class="improvement-badge">✓ 改善</span>' : '';
-    const statusBadge = status ? `<span class="status-badge">${status}</span>` : '';
-    const className = improved ? 'improved' : '';
-    
-    return `
-        <div class="metric-item">
-            <span class="metric-label">${label}</span>
-            <span class="metric-value ${className}">${value} ${unit} ${improvementBadge}${statusBadge}</span>
-        </div>
+    metricsArea.innerHTML = `
+        <div class="metrics-title" id="metricsTitle">測定値の比較</div>
+        ${metrics.length ? `<table class="metrics-table" aria-labelledby="metricsTitle">
+            <thead><tr><th scope="col">指標</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">差分</th></tr></thead>
+            <tbody>${metrics.map(generateMetricHTML).join('')}</tbody>
+        </table>` : '<p class="metrics-footnote">測定方法を選択してください。</p>'}
+        ${notes.length ? `<p class="metrics-footnote">${notes.join(' ')}</p>` : ''}
+        ${hasUnavailable ? `<p class="metrics-footnote">判定保留：点の位置を確認してください。「?」は検出が不確かな点です。画像外の点は表示されません。</p>
+            <button type="button" class="metric-edit-btn" data-html2canvas-ignore>ランドマークの位置を確認・調整</button>` : ''}
     `;
+    metricsArea.querySelector('.metric-edit-btn')?.addEventListener('click', () => openLandmarkEditor());
 }
 
 function updateDisplay() {
@@ -2544,10 +1608,10 @@ function updateDisplay() {
     // 比較エリアを再生成（これでスタイルも再設定される）
     generateComparisonArea();
     
-    // 数値データを再生成
-    if (showMetrics) {
-        generateMetrics();
-    }
+    // 各モードの表示設定に従い、非表示への切り替えも反映する。
+    generateMetrics();
+    syncReportMetadata();
+    if (typeof updateCaptureQuality === 'function') updateCaptureQuality();
     
     console.log('✅ 表示更新完了');
     showToast('プレビューを更新しました', 'success');
