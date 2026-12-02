@@ -5,7 +5,7 @@
 // ========================================
 
 // アプリケーション設定
-const APP_VERSION = '14.0.0';
+const APP_VERSION = '14.0.1';
 const DEBUG_MODE = false; // 本番環境ではfalse
 
 const MEASUREMENTS_NOTE = '写真上の参考値です。撮影条件が異なる場合は単純に比較できません。';
@@ -793,6 +793,8 @@ function invalidateCaptureResults() {
     const emptyState = document.getElementById('emptyState');
     if (emptyState) emptyState.style.display = 'flex';
     hidePreviewZoomControls();
+    const mobileSummary = document.getElementById('mobileChangeSummary');
+    if (mobileSummary) mobileSummary.hidden = true;
     updateCaptureQuality();
 }
 
@@ -945,8 +947,9 @@ async function detectPose(image, engine) {
     }
 }
 
-function captureQualityMessages(before, after, plane, side, cervical) {
+function assessCaptureComparison(before, after, plane, side, cervical, firstImage = beforeImage, secondImage = afterImage) {
     const messages = [];
+    const differences = [];
     const left = side === 'left';
     const groups = [
         { name: '顔', indexes: plane === 'frontal' ? [0] : (left ? [2, 7] : [5, 8]) },
@@ -974,7 +977,7 @@ function captureQualityMessages(before, after, plane, side, cervical) {
     };
     const spans = [span(before), span(after)];
     if ((plane === 'frontal' || !cervical) && spans.every(value => value > 0.15) && Math.min(...spans) / Math.max(...spans) < 0.8) {
-        messages.push('写真内で人物の大きさが異なります。距離とトリミングをそろえてください。');
+        differences.push('写真内で人物の大きさが異なります。距離とトリミングをそろえてください。');
     }
     if (plane === 'sagittal') {
         const direction = points => {
@@ -984,9 +987,15 @@ function captureQualityMessages(before, after, plane, side, cervical) {
             const dx = nose.x - ear.x;
             return Math.abs(dx) >= 0.025 ? Math.sign(dx) : 0;
         };
-        if (direction(before) * direction(after) === -1) messages.push('BeforeとAfterで顔の向きが異なって見えます。同じ側面の写真を選んでください。');
+        if (direction(before) * direction(after) === -1) differences.push('BeforeとAfterで顔の向きが異なって見えます。同じ側面の写真を選んでください。');
     }
-    return messages;
+    const aspectRatio = image => (image?.naturalWidth || image?.width) / (image?.naturalHeight || image?.height);
+    const ratios = [aspectRatio(firstImage), aspectRatio(secondImage)];
+    if (ratios.every(ratio => Number.isFinite(ratio) && ratio > 0) &&
+        Math.min(...ratios) / Math.max(...ratios) < 0.8) {
+        differences.push('写真の縦横比が異なります。同じ切り抜き方の写真で比較してください。');
+    }
+    return { messages: [...differences, ...messages], canCompare: differences.length === 0 };
 }
 
 function updateCaptureQuality() {
@@ -994,7 +1003,7 @@ function updateCaptureQuality() {
     const list = document.getElementById('captureQualityMessages');
     if (!panel || !list) return;
     const warnings = beforePose?.poseLandmarks && afterPose?.poseLandmarks
-        ? captureQualityMessages(beforePose.poseLandmarks, afterPose.poseLandmarks, selectedPlane, facingSide, cervicalModeEnabled)
+        ? assessCaptureComparison(beforePose.poseLandmarks, afterPose.poseLandmarks, selectedPlane, facingSide, cervicalModeEnabled).messages
         : [];
     list.replaceChildren(...warnings.map(warning => {
         const item = document.createElement('li');
@@ -1484,11 +1493,11 @@ function getMeasurementDefinitions() {
 
     if (selectedPlane === 'frontal') {
         return [
-            { label: '肩の高さ差', unit: '%', axis: '画像高', indices: [11, 12], measure: verticalGap },
-            { label: '骨盤の高さ差', unit: '%', axis: '画像高', indices: [23, 24], measure: verticalGap },
-            { label: '体幹の左右傾き', unit: '°', indices: [11, 12, 23, 24],
+            { label: '肩の高さ差', reading: 'symmetry', unit: '%', axis: '画像高', indices: [11, 12], measure: verticalGap },
+            { label: '骨盤の高さ差', reading: 'symmetry', unit: '%', axis: '画像高', indices: [23, 24], measure: verticalGap },
+            { label: '体幹の左右傾き', reading: 'vertical', unit: '°', indices: [11, 12, 23, 24],
                 measure: ([ls, rs, lh, rh]) => angleFromVertical(midpoint(ls, rs), midpoint(lh, rh)) },
-            { label: '頭部の左右偏位', unit: '%', axis: '画像幅', indices: [0, 11, 12],
+            { label: '頭部の左右偏位', reading: 'center', unit: '%', axis: '画像幅', indices: [0, 11, 12],
                 measure: ([nose, left, right]) => horizontalGap([nose, midpoint(left, right)]) }
         ];
     }
@@ -1498,13 +1507,13 @@ function getMeasurementDefinitions() {
         const definitions = [];
         if (enableAlignment) {
             definitions.push(
-                { label: '耳と肩を結ぶ線の傾き', unit: '°', indices: [ear, shoulder], measure: verticalAngle },
-                { label: '耳と肩の水平方向の差', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap }
+                { label: '耳と肩を結ぶ線の傾き', reading: 'tilt', unit: '°', indices: [ear, shoulder], measure: verticalAngle },
+                { label: '耳と肩の水平方向の差', reading: 'gap', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap }
             );
         }
         if (enableROM) {
             definitions.push({
-                label: '肩–耳–目の角度', unit: '°', indices: [shoulder, ear, eye],
+                label: '肩–耳–目の角度', reading: 'angle', unit: '°', indices: [shoulder, ear, eye],
                 measure: ([a, vertex, b]) => jointAngle(a, vertex, b)
             });
         }
@@ -1512,16 +1521,16 @@ function getMeasurementDefinitions() {
     }
 
     return [
-        { label: '全身の横方向のばらつき', unit: '%', axis: '画像幅', indices: [ear, shoulder, hip, ankle],
+        { label: '全身の横方向のばらつき', reading: 'spread', unit: '%', axis: '画像幅', indices: [ear, shoulder, hip, ankle],
             measure: points => {
                 const mean = points.reduce((sum, point) => sum + point.x, 0) / points.length;
                 return Math.sqrt(points.reduce((sum, point) => sum + (point.x - mean) ** 2, 0) / points.length) * 100;
             } },
-        { label: '股関節–膝の傾き', unit: '°', indices: [hip, knee], measure: verticalAngle },
-        { label: '膝の内角', unit: '°', indices: [hip, knee, ankle],
+        { label: '股関節–膝の傾き', reading: 'tilt', unit: '°', indices: [hip, knee], measure: verticalAngle },
+        { label: '膝の内角', reading: 'angle', unit: '°', indices: [hip, knee, ankle],
             measure: ([a, vertex, b]) => jointAngle(a, vertex, b) },
-        { label: '耳と肩の水平方向の差', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap },
-        { label: '体幹の前後傾き', unit: '°', indices: [shoulder, hip], measure: verticalAngle }
+        { label: '耳と肩の水平方向の差', reading: 'gap', unit: '%', axis: '画像幅', indices: [ear, shoulder], measure: horizontalGap },
+        { label: '体幹の前後傾き', reading: 'vertical', unit: '°', indices: [shoulder, hip], measure: verticalAngle }
     ];
 }
 
@@ -1561,32 +1570,95 @@ function calculateMetrics(beforeLandmarks, afterLandmarks, firstImage = beforeIm
         label: definition.label,
         unit: definition.unit,
         axis: definition.axis,
+        reading: definition.reading,
         before: measurePhoto(definition, beforeLandmarks, firstImage),
         after: measurePhoto(definition, afterLandmarks, secondImage)
     }));
 }
 
-function generateMetricHTML(metric) {
-    const before = Number.isFinite(metric.before) ? Number(metric.before.toFixed(1)) : null;
-    const after = Number.isFinite(metric.after) ? Number(metric.after.toFixed(1)) : null;
-    const delta = before === null || after === null ? null : after - before;
+// Direction is only evaluated against a stated geometric reference.
+const CHANGE_READINGS = {
+    symmetry: { reference: '左右差が小さい状態', decrease: '左右差が小さくなった', increase: '左右差が大きくなった' },
+    vertical: { reference: '垂直', decrease: '垂直に近づいた', increase: '垂直から離れた' },
+    center: { reference: '肩の中央', decrease: '肩の中央に近づいた', increase: '肩の中央から離れた' },
+    spread: { reference: '横方向のばらつきが小さい状態', decrease: '横方向のばらつきが小さくなった', increase: '横方向のばらつきが大きくなった' },
+    tilt: { decrease: '傾きが小さくなった', increase: '傾きが大きくなった' },
+    gap: { decrease: '間隔が小さくなった', increase: '間隔が大きくなった' },
+    angle: { decrease: '角度が小さくなった', increase: '角度が大きくなった' }
+};
+
+function readMetricChange(metric, canCompare) {
+    const round = value => Number.isFinite(value) ? Math.round(value * 10) : null;
+    const before = round(metric.before);
+    const after = round(metric.after);
+    if (before === null || after === null) return { before, after, delta: null, label: '判定保留', status: 'held' };
+    const delta = after - before;
+    if (!canCompare) return { before, after, delta, label: '撮影条件を確認', status: 'held' };
+    if (delta === 0) return { before, after, delta, label: '表示上は同じ', status: 'same' };
+    const reading = CHANGE_READINGS[metric.reading];
+    const label = delta < 0 ? reading.decrease : reading.increase;
+    const status = reading.reference ? (delta < 0 ? 'toward' : 'away') : 'observed';
+    return { before, after, delta, label, status };
+}
+
+function generateMetricHTML(metric, change) {
     const missing = '<span aria-label="測定不可">—</span>';
-    const format = value => value === null ? missing : `${value.toFixed(1)}${metric.unit}`;
-    let deltaLabel = '判定保留';
-    if (delta !== null) {
-        const difference = delta === 0 ? '0.0' : `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`;
-        const deltaUnit = metric.unit === '%' ? 'pt' : metric.unit;
-        deltaLabel = delta === 0
-            ? `${difference}${deltaUnit}<span class="metric-status">表示上は同じ</span>`
-            : `${difference}${deltaUnit}`;
+    const format = value => value === null ? missing : (value / 10).toFixed(1) + metric.unit;
+    const axis = metric.axis ? `<span class="metric-axis">対${metric.axis}</span>` : '';
+    const unit = metric.unit === '%' ? 'pt' : metric.unit;
+    let difference = '';
+    if (change.delta !== null) {
+        const sign = change.delta === 0 ? '' : change.delta > 0 ? '+' : '−';
+        difference = sign + (Math.abs(change.delta) / 10).toFixed(1) + unit;
     }
-    const axisLabel = metric.axis ? `<span class="metric-axis">対${metric.axis}</span>` : '';
-    return `<tr><th scope="row">${metric.label}${axisLabel}</th><td>${format(before)}</td><td>${format(after)}</td><td>${deltaLabel}</td></tr>`;
+    const interpretation = `<span class="metric-status metric-status--${change.status}">${change.label}</span>`;
+    return `<tr><th scope="row">${metric.label}${axis}</th><td>${format(change.before)}</td>
+        <td>${format(change.after)}</td><td>${difference}${interpretation}</td></tr>`;
+}
+
+function summarizeMetricChanges(metrics, changes, canCompare) {
+    if (!metrics.length) return '';
+    if (!canCompare) return '撮影条件に差があるため、方向の判定を保留しました。';
+    const referenced = metrics.map((metric, i) => ({ reading: CHANGE_READINGS[metric.reading], status: changes[i].status }))
+        .filter(metric => metric.reading.reference);
+    if (!referenced.length) return '数値の変化を表示しています。この項目は増減だけで改善を判定できません。';
+    const toward = referenced.filter(metric => metric.status === 'toward').length;
+    const away = referenced.filter(metric => metric.status === 'away').length;
+    const same = referenced.filter(metric => metric.status === 'same').length;
+    const held = referenced.filter(metric => metric.status === 'held').length;
+    return [
+        toward && `目安に近づいた ${toward}項目`, away && `離れた ${away}項目`,
+        same && `表示上は同じ ${same}項目`, held && `判定保留 ${held}項目`
+    ].filter(Boolean).join('・');
+}
+
+function renderMobileChanges(panel, metrics, changes, summary, hasReference) {
+    if (!panel || !metrics.length) return;
+    const value = (number, unit) => number === null ? '—' : (number / 10).toFixed(1) + unit;
+    panel.hidden = false;
+    panel.innerHTML = `
+        <h3>姿勢の変化</h3>
+        <p class="metrics-summary">${summary}</p>
+        <ul>${metrics.map((metric, index) => {
+            const change = changes[index];
+            return `<li>
+                <span class="mobile-metric-label">${metric.label}</span>
+                <span class="mobile-metric-values">${value(change.before, metric.unit)} → ${value(change.after, metric.unit)}</span>
+                <span class="metric-status metric-status--${change.status}">${change.label}</span>
+            </li>`;
+        }).join('')}</ul>
+        <p class="metrics-footnote">${hasReference ? '目安は写真上の左右差・中央・垂直などの基準です。' : ''}小さな差は撮影や検出の違いでも生じます。</p>
+    `;
 }
 
 function generateMetrics() {
     const metricsArea = document.getElementById('metricsArea');
     if (!metricsArea) return;
+    const mobileSummary = document.getElementById('mobileChangeSummary');
+    if (mobileSummary) {
+        mobileSummary.hidden = true;
+        mobileSummary.replaceChildren();
+    }
 
     metricsArea.style.display = areMeasurementsVisible() && beforePose && afterPose ? 'block' : 'none';
     metricsArea.replaceChildren();
@@ -1595,6 +1667,12 @@ function generateMetrics() {
     const metrics = calculateMetrics(beforePose.poseLandmarks, afterPose.poseLandmarks);
     const hasUnavailable = metrics.some(metric => metric.before === null || metric.after === null);
     const hasRelative = metrics.some(metric => metric.unit === '%');
+    const { canCompare } = assessCaptureComparison(beforePose.poseLandmarks, afterPose.poseLandmarks,
+        selectedPlane, facingSide, cervicalModeEnabled);
+    const changes = metrics.map(metric => readMetricChange(metric, canCompare));
+    const summary = summarizeMetricChanges(metrics, changes, canCompare);
+    const hasReference = metrics.some(metric => CHANGE_READINGS[metric.reading].reference);
+    renderMobileChanges(mobileSummary, metrics, changes, summary, hasReference);
     const includesHeadAngle = selectedPlane === 'sagittal' && cervicalModeEnabled && enableROM;
     const notes = [
         hasRelative && '%は画像の幅または高さに対する割合、ptはパーセントポイントです。',
@@ -1602,11 +1680,13 @@ function generateMetrics() {
     ].filter(Boolean);
 
     metricsArea.innerHTML = `
-        <div class="metrics-title" id="metricsTitle">測定値の比較</div>
+        <div class="metrics-title" id="metricsTitle">姿勢の変化</div>
+        ${summary ? `<p class="metrics-summary">${summary}</p>` : ''}
         ${metrics.length ? `<table class="metrics-table" aria-labelledby="metricsTitle">
-            <thead><tr><th scope="col">指標</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">差分</th></tr></thead>
-            <tbody>${metrics.map(generateMetricHTML).join('')}</tbody>
+            <thead><tr><th scope="col">指標</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">差分・変化</th></tr></thead>
+            <tbody>${metrics.map((metric, index) => generateMetricHTML(metric, changes[index])).join('')}</tbody>
         </table>` : '<p class="metrics-footnote">測定方法を選択してください。</p>'}
+        ${hasReference ? '<p class="metrics-footnote">「目安」は写真上の左右差・中央・垂直などの基準です。小さな差は撮影や検出の違いでも生じます。</p>' : ''}
         ${notes.length ? `<p class="metrics-footnote">${notes.join(' ')}</p>` : ''}
         ${hasUnavailable ? `<p class="metrics-footnote">判定保留：点の位置を確認してください。「?」は検出が不確かな点です。画像外の点は表示されません。</p>
             <button type="button" class="metric-edit-btn" data-html2canvas-ignore>ランドマークの位置を確認・調整</button>` : ''}

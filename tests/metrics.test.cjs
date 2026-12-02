@@ -105,7 +105,7 @@ test('the report shows both directions of change, neutral labels, and can hide m
     assert.match(area.innerHTML, /骨盤の高さ差[\s\S]*\+3.0pt/);
     assert.match(area.innerHTML, /体幹の左右傾き/);
     assert.match(area.innerHTML, /頭部の左右偏位/);
-    assert.doesNotMatch(area.innerHTML, /改善|正常|mm/);
+    assert.doesNotMatch(area.innerHTML, /改善|正常|\d\s*mm/);
     vm.runInContext('showMetrics = false; generateMetrics()', scope);
     assert.equal(area.style.display, 'none');
     assert.equal(area.innerHTML, '');
@@ -130,4 +130,56 @@ test('the editor uses the selected side and manual edit copies preserve automati
     assert.equal(result.x, .6);
     assert.equal(scope.baseline[8].x, .3);
     assert.equal(scope.baseline[8].manuallyAdjusted, undefined);
+});
+
+test('result summary separates smaller shoulder and larger pelvis gaps without hiding either', () => {
+    const area = { style: {}, innerHTML: '', replaceChildren() { this.innerHTML = ''; }, querySelector() {} };
+    const mobile = { hidden: true, innerHTML: '', replaceChildren() { this.innerHTML = ''; } };
+    const scope = loadApp(new Map([['metricsArea', area], ['mobileChangeSummary', mobile]]));
+    scope.subjectA = photo([[0, .3, .2], [11, .2, .3], [12, .4, .33], [23, .2, .5], [24, .4, .51]]);
+    scope.subjectB = photo([[0, .3, .2], [11, .2, .3], [12, .4, .32], [23, .2, .5], [24, .4, .54]]);
+    vm.runInContext(`
+        beforeImage = afterImage = { naturalWidth: 400, naturalHeight: 800 };
+        beforePose = { poseLandmarks: subjectA };
+        afterPose = { poseLandmarks: subjectB };
+        generateMetrics();
+    `, scope);
+    assert.match(area.innerHTML, /目安に近づいた 1項目・離れた 1項目・表示上は同じ 2項目/);
+    assert.match(area.innerHTML, /肩の高さ差[^]*?−1.0pt[^]*?左右差が小さくなった/);
+    assert.match(area.innerHTML, /骨盤の高さ差[^]*?\+3.0pt[^]*?左右差が大きくなった/);
+    assert.equal(mobile.hidden, false);
+    assert.match(mobile.innerHTML, /肩の高さ差[^]*?3.0% → 2.0%[^]*?左右差が小さくなった/);
+    vm.runInContext('showMetrics = false; generateMetrics()', scope);
+    assert.equal(mobile.hidden, true);
+    assert.equal(mobile.innerHTML, '');
+});
+
+test('changes in knee or neck angles are descriptive and do not count as progress', () => {
+    const scope = loadApp();
+    const result = vm.runInContext(`
+        const metric = { unit: '°', reading: 'angle', before: 149.9, after: 154.1 };
+        const change = readMetricChange(metric, true);
+        ({ area: generateMetricHTML({ ...metric, label: '膝の内角' }, change),
+            summary: summarizeMetricChanges([metric], [change], true) });
+    `, scope);
+    assert.match(result.area, /\+4.2°[^]*角度が大きくなった/);
+    assert.doesNotMatch(result.area, /toward|away/);
+    assert.match(result.summary, /増減だけで改善を判定できません/);
+});
+
+test('different photo proportions hold the interpretation but preserve measurements', () => {
+    const area = { style: {}, innerHTML: '', replaceChildren() { this.innerHTML = ''; }, querySelector() {} };
+    const scope = loadApp(new Map([['metricsArea', area]]));
+    scope.subjectA = photo([[0, .3, .2], [11, .2, .3], [12, .4, .33], [23, .2, .5], [24, .4, .51]]);
+    scope.subjectB = photo([[0, .3, .2], [11, .2, .3], [12, .4, .32], [23, .2, .5], [24, .4, .54]]);
+    vm.runInContext(`
+        beforeImage = { naturalWidth: 400, naturalHeight: 800 };
+        afterImage = { naturalWidth: 800, naturalHeight: 400 };
+        beforePose = { poseLandmarks: subjectA };
+        afterPose = { poseLandmarks: subjectB };
+        generateMetrics();
+    `, scope);
+    assert.match(area.innerHTML, /撮影条件に差があるため、方向の判定を保留/);
+    assert.match(area.innerHTML, /−1.0pt[^]*撮影条件を確認/);
+    assert.doesNotMatch(area.innerHTML, /左右差が小さくなった|目安に近づいた/);
 });

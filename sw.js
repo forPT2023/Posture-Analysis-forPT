@@ -1,19 +1,19 @@
-const VERSION = '14.0.0-r2';
+const VERSION = '14.0.1';
 const CACHE_PREFIX = 'posture-analysis-';
 const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION;
 const MODEL_CACHE = CACHE_PREFIX + 'model-0.5.1675469404';
 // Refreshed by npm run prepare-release when the release assets change.
 const assetIntegrity = {
-    "/css/style.css": "sha256-jak1CiAGEN1PYtW2XgLi9zkPD/o6/v4ccc3cZEskeJg=",
+    "/css/style.css": "sha256-RnpO3yzVPPdAsVtk6GAJjvIqfhAXmIQMfDBKlWPVMrs=",
     "/css/camera-guide.css": "sha256-7ZZLMgeUcd/xOUTVWUNQvOAV6+Wq/B9hRpgrkF/YFwk=",
     "/css/image-crop.css": "sha256-wepSnLAab2r0QlzzamGcBPte9Q/sMGlnnc4qw2pehVg=",
     "/css/project-report.css": "sha256-uAmqlonTAkuwG3xPDQKXDPp5ZUwndPx2mLq+Y0NAwxc=",
     "/js/camera-guide.js": "sha256-+ODj4OAJTkpKmGLh4Pih52GlnirIoOSdJJXm2WDyHYQ=",
     "/js/landmark-editor.js": "sha256-L0hMhnNVvBP4o10FW7QtDXBtzP0EB3MuFdygmQLNyLk=",
     "/js/image-crop.js": "sha256-hhhFM6tA+Z1+HD1bEYuuWk+UEkBH0MsJBEeaaw2yPXE=",
-    "/js/main.js": "sha256-tzZgdNTmBmkScqBKwiGC9yoEHizYPo0ZcdcsydCtxp8=",
+    "/js/main.js": "sha256-AXmzpc9OiHWDHOW2bgw4viLNEZUlMTvCbNPraoK9lAk=",
     "/js/project-report.js": "sha256-lFLAfW1TbxzcPLPpPR54w3suYAcERuCeN0qGdjtibYk=",
-    "/js/offline.js": "sha256-yGHBm2G2M86ZxrHDtHPl8JJ7/zcexwBWVM8a6fmmWjQ="
+    "/js/offline.js": "sha256-sQXbmeQLKJTvbb0OWQQGkXEKFWMecXn0IgF5JDq8KEc="
 };
 const versionedAssets = Object.keys(assetIntegrity).map(path => path + '?v=' + VERSION);
 const shellAssets = ['/', '/manifest.json',
