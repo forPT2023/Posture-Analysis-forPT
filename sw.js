@@ -1,24 +1,24 @@
-const VERSION = '14.0.1';
+const VERSION = '14.0.2-r2';
 const CACHE_PREFIX = 'posture-analysis-';
 const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION;
 const MODEL_CACHE = CACHE_PREFIX + 'model-0.5.1675469404';
 // Refreshed by npm run prepare-release when the release assets change.
 const assetIntegrity = {
-    "/css/style.css": "sha256-RnpO3yzVPPdAsVtk6GAJjvIqfhAXmIQMfDBKlWPVMrs=",
+    "/css/style.css": "sha256-eLmO0NwddmWlXzOPSg3mSC8NNIsv3cR2Azvm+YO0UNo=",
     "/css/camera-guide.css": "sha256-7ZZLMgeUcd/xOUTVWUNQvOAV6+Wq/B9hRpgrkF/YFwk=",
     "/css/image-crop.css": "sha256-wepSnLAab2r0QlzzamGcBPte9Q/sMGlnnc4qw2pehVg=",
     "/css/project-report.css": "sha256-uAmqlonTAkuwG3xPDQKXDPp5ZUwndPx2mLq+Y0NAwxc=",
     "/js/camera-guide.js": "sha256-+ODj4OAJTkpKmGLh4Pih52GlnirIoOSdJJXm2WDyHYQ=",
     "/js/landmark-editor.js": "sha256-L0hMhnNVvBP4o10FW7QtDXBtzP0EB3MuFdygmQLNyLk=",
     "/js/image-crop.js": "sha256-hhhFM6tA+Z1+HD1bEYuuWk+UEkBH0MsJBEeaaw2yPXE=",
-    "/js/main.js": "sha256-AXmzpc9OiHWDHOW2bgw4viLNEZUlMTvCbNPraoK9lAk=",
+    "/js/main.js": "sha256-mda7OMi5lsC0LRoMIvBgkCf+aKcvLY5pYYtLY4qrs3Q=",
     "/js/project-report.js": "sha256-lFLAfW1TbxzcPLPpPR54w3suYAcERuCeN0qGdjtibYk=",
     "/js/offline.js": "sha256-sQXbmeQLKJTvbb0OWQQGkXEKFWMecXn0IgF5JDq8KEc="
 };
 const versionedAssets = Object.keys(assetIntegrity).map(path => path + '?v=' + VERSION);
 const shellAssets = ['/', '/manifest.json',
     '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
-    '/images/frontal_icon.jpeg', '/images/sagittal_icon.jpeg', '/images/demo-posture.jpg',
+    '/images/frontal_icon.jpeg', '/images/sagittal_icon.jpeg',
     '/libs/fontawesome/css/fontawesome.min.css', '/libs/fontawesome/css/solid.min.css',
     '/libs/fontawesome/webfonts/fa-solid-900.woff2', '/libs/fontawesome/webfonts/fa-solid-900.ttf',
     '/libs/mediapipe/pose.js', '/libs/mediapipe/camera_utils.js', '/libs/mediapipe/drawing_utils.js',

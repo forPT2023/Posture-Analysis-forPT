@@ -6,8 +6,7 @@ const vm = require('node:vm');
 const read = path => fs.readFileSync(new URL(path, 'file://' + __dirname + '/'), 'utf8');
 const source = read('../js/main.js');
 
-function loadMain() {
-    const elements = new Map();
+function loadMain({ elements = new Map(), window = {}, events = {} } = {}) {
     const element = id => {
         if (!elements.has(id)) elements.set(id, { style: {}, setAttribute() {} });
         return elements.get(id);
@@ -15,15 +14,88 @@ function loadMain() {
     const context = vm.createContext({
         console: { log() {}, warn() {}, error() {} },
         document: {
-            addEventListener() {}, getElementById: element, querySelector: () => ({}),
+            documentElement: { dataset: {} },
+            addEventListener(type, handle) { events[type] = handle; },
+            getElementById: element, querySelector: () => ({}),
             createElement: () => ({ getContext: () => ({ drawImage() {} }) })
         },
-        window: { addEventListener() {} },
+        window: { addEventListener() {}, ...window },
         setTimeout, clearTimeout
     });
     vm.runInContext(source, context);
     return context;
 }
+
+function openWithNotice(window) {
+    let open = false;
+    let focused = false;
+    const handlers = {};
+    const elements = new Map([
+        ['usageNotice', {
+            showModal() { open = true; },
+            close() { open = false; handlers.close(); },
+            addEventListener(type, handler) { handlers[type] = handler; }
+        }],
+        ['confirmUsageNotice', { addEventListener(type, handler) { handlers[type] = handler; } }],
+        ['newAnalysisBtn', { focus() { focused = true; } }]
+    ]);
+    vm.runInContext('showFirstUseNotice()', loadMain({ elements, window }));
+    return { handlers, get open() { return open; }, get focused() { return focused; } };
+}
+
+test('first-use notice requires confirmation and stays dismissed in the same browser', () => {
+    const values = new Map();
+    const window = {
+        localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) }
+    };
+    const first = openWithNotice(window);
+    assert.equal(first.open, true);
+    assert.equal(values.size, 0);
+    let canceled = false;
+    first.handlers.cancel({ preventDefault() { canceled = true; } });
+    assert.equal(canceled, true);
+    assert.equal(first.open, true);
+    first.handlers.close();
+    first.handlers.click();
+    assert.equal(first.open, false);
+    assert.equal(first.focused, true);
+    assert.equal(openWithNotice(window).open, false);
+});
+
+test('storage failure still allows confirming the current page', () => {
+    const window = {
+        localStorage: {
+            getItem() { throw new Error('Storage unavailable'); },
+            setItem() { throw new Error('Storage unavailable'); }
+        }
+    };
+    const page = openWithNotice(window);
+    assert.equal(page.open, true);
+    page.handlers.click();
+    assert.equal(page.open, false);
+    assert.equal(openWithNotice(window).open, true);
+});
+
+test('startup sets up new analysis and the notice without a sample button', () => {
+    const events = {};
+    const notice = {};
+    let startAnalysisClick;
+    const context = loadMain({ events, elements: new Map([
+        ['usageNotice', notice],
+        ['sampleAnalysisBtn', null],
+        ['newAnalysisBtn', { addEventListener(type, handle) { startAnalysisClick = handle; } }]
+    ]) });
+    vm.runInContext(`
+        syncReportMetadata = () => {};
+        setupEventListeners = () => {};
+        let noticeShown = false;
+        showFirstUseNotice = () => { noticeShown = true; };
+    `, context);
+    events.DOMContentLoaded();
+    assert.equal(vm.runInContext('document.documentElement.dataset.appReady', context), 'true');
+    assert.equal(vm.runInContext('noticeShown', context), true);
+    assert.equal(typeof startAnalysisClick, 'function');
+});
 
 test('report date starts on the correct day at midnight in Tokyo', () => {
     const context = loadMain();
