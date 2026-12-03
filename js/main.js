@@ -5,7 +5,8 @@
 // ========================================
 
 // アプリケーション設定
-const APP_VERSION = '14.0.1';
+const APP_VERSION = '14.0.2';
+const USAGE_NOTICE_KEY = 'posture-analysis:usage-notice-v1';
 const DEBUG_MODE = false; // 本番環境ではfalse
 
 const MEASUREMENTS_NOTE = '写真上の参考値です。撮影条件が異なる場合は単純に比較できません。';
@@ -129,8 +130,36 @@ document.addEventListener('DOMContentLoaded', () => {
     syncReportMetadata();
     setupEventListeners();
     setupProjectStart();
+    showFirstUseNotice();
     document.documentElement.dataset.appReady = 'true';
 });
+
+function showFirstUseNotice() {
+    const notice = document.getElementById('usageNotice');
+    if (!notice) return;
+    try {
+        if (window.localStorage.getItem(USAGE_NOTICE_KEY) === 'confirmed') return;
+    } catch {
+        // Storage restrictions should not prevent confirming the current page.
+    }
+
+    let confirmed = false;
+    notice.addEventListener('cancel', event => event.preventDefault());
+    notice.addEventListener('close', () => {
+        if (!confirmed) notice.showModal();
+    });
+    document.getElementById('confirmUsageNotice').addEventListener('click', () => {
+        confirmed = true;
+        try {
+            window.localStorage.setItem(USAGE_NOTICE_KEY, 'confirmed');
+        } catch {
+            // Show the notice again on the next load if confirmation cannot be saved.
+        }
+        notice.close();
+        document.getElementById('newAnalysisBtn')?.focus();
+    }, { once: true });
+    notice.showModal();
+}
 
 function createPoseEngine() {
     if (typeof Pose !== 'function') throw new Error('分析モデルを読み込めません。接続を確認し、ページを開き直してください。');

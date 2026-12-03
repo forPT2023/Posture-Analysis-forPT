@@ -1447,6 +1447,38 @@ input[type="range"]::-moz-range-thumb {
     }
 }
 
+.usage-notice-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(30rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    overflow: auto;
+    padding: 1.5rem;
+    border: 0;
+    border-radius: 12px;
+    background: var(--white);
+    color: var(--text-dark);
+    box-shadow: var(--shadow-lg);
+}
+
+.usage-notice-dialog::backdrop {
+    background: rgb(15 23 42 / 65%);
+}
+
+.usage-notice-dialog h2 {
+    margin-bottom: .75rem;
+    font-size: 1.25rem;
+}
+
+.usage-notice-dialog p + p {
+    margin-top: .5rem;
+}
+
+.usage-notice-dialog .btn {
+    margin-top: 1rem;
+}
+
 .project-start .card-title {
     margin-bottom: .75rem;
 }
