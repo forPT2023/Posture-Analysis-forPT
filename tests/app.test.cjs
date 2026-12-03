@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const read = path => fs.readFileSync(new URL(path, 'file://' + __dirname + '/'), 'utf8');
 const source = read('../js/main.js');
 
-function loadMain({ elements = new Map(), window = {} } = {}) {
+function loadMain({ elements = new Map(), window = {}, events = {} } = {}) {
     const element = id => {
         if (!elements.has(id)) elements.set(id, { style: {}, setAttribute() {} });
         return elements.get(id);
@@ -14,7 +14,9 @@ function loadMain({ elements = new Map(), window = {} } = {}) {
     const context = vm.createContext({
         console: { log() {}, warn() {}, error() {} },
         document: {
-            addEventListener() {}, getElementById: element, querySelector: () => ({}),
+            documentElement: { dataset: {} },
+            addEventListener(type, handle) { events[type] = handle; },
+            getElementById: element, querySelector: () => ({}),
             createElement: () => ({ getContext: () => ({ drawImage() {} }) })
         },
         window: { addEventListener() {}, ...window },
@@ -72,6 +74,27 @@ test('storage failure still allows confirming the current page', () => {
     page.handlers.click();
     assert.equal(page.open, false);
     assert.equal(openWithNotice(window).open, true);
+});
+
+test('startup sets up new analysis and the notice without a sample button', () => {
+    const events = {};
+    const notice = {};
+    let startAnalysisClick;
+    const context = loadMain({ events, elements: new Map([
+        ['usageNotice', notice],
+        ['sampleAnalysisBtn', null],
+        ['newAnalysisBtn', { addEventListener(type, handle) { startAnalysisClick = handle; } }]
+    ]) });
+    vm.runInContext(`
+        syncReportMetadata = () => {};
+        setupEventListeners = () => {};
+        let noticeShown = false;
+        showFirstUseNotice = () => { noticeShown = true; };
+    `, context);
+    events.DOMContentLoaded();
+    assert.equal(vm.runInContext('document.documentElement.dataset.appReady', context), 'true');
+    assert.equal(vm.runInContext('noticeShown', context), true);
+    assert.equal(typeof startAnalysisClick, 'function');
 });
 
 test('report date starts on the correct day at midnight in Tokyo', () => {

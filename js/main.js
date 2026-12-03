@@ -108,7 +108,6 @@ let originalLandmarks = null;
 
 let pose = null;
 let analysisInProgress = false;
-let startingSample = false;
 
 function todayForReport(date = new Date()) {
     const parts = new Intl.DateTimeFormat('ja-JP', {
@@ -120,7 +119,7 @@ function todayForReport(date = new Date()) {
 
 document.addEventListener('DOMContentLoaded', () => {
     // 旧版のHTMLと新しいスクリプトが一緒に届いた場合は、処理せず再読み込みを案内する。
-    if (!document.getElementById('sampleAnalysisBtn')) {
+    if (!document.getElementById('usageNotice')) {
         const overlay = document.getElementById('initLoadingOverlay');
         if (overlay) overlay.style.display = 'none';
         showStatus('アプリの更新が利用できます。ページを再読み込みしてください。', 'info');
@@ -210,47 +209,10 @@ function mayReplaceProject() {
 
 function setupProjectStart() {
     const newButton = document.getElementById('newAnalysisBtn');
-    const sampleButton = document.getElementById('sampleAnalysisBtn');
     newButton.addEventListener('click', () => {
-        if (analysisInProgress || startingSample || !mayReplaceProject()) return;
+        if (analysisInProgress || !mayReplaceProject()) return;
         resetAnalysisProject();
         document.getElementById('uploadAreaBefore').focus();
-    });
-    sampleButton.addEventListener('click', async () => {
-        if (analysisInProgress || startingSample || !mayReplaceProject()) return;
-        startingSample = true;
-        sampleButton.disabled = true;
-        newButton.disabled = true;
-        const originalBefore = beforeImage;
-        const originalAfter = afterImage;
-        try {
-            const response = await fetch('/images/demo-posture.jpg');
-            if (!response.ok) throw new Error('サンプル写真を読み込めませんでした。');
-            const blob = await response.blob();
-            const dataURL = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => reject(new Error('サンプル写真を読み込めませんでした。'));
-                reader.readAsDataURL(blob);
-            });
-            const [sampleBefore, sampleAfter] = await Promise.all([readCaptureImage(dataURL), readCaptureImage(dataURL)]);
-            if (analysisInProgress || beforeImage !== originalBefore || afterImage !== originalAfter) return;
-            resetAnalysisProject();
-            document.getElementById('reportTitle').value = '姿勢比較サンプル';
-            syncReportMetadata();
-            setCaptureImages(sampleBefore, sampleAfter);
-            await analyzePose();
-            if (beforePose && afterPose) {
-                showToast('サンプルでは同じ写真を使い、比較画面を確認できます。', 'info');
-                document.querySelector('.preview-area').scrollIntoView({ block: 'start' });
-            }
-        } catch (_) {
-            showStatus('サンプルを読み込めませんでした。接続を確認して、もう一度お試しください。', 'error');
-        } finally {
-            startingSample = false;
-            sampleButton.disabled = false;
-            newButton.disabled = false;
-        }
     });
 }
 
@@ -889,8 +851,7 @@ function setAnalysisBusy(busy) {
     const button = document.getElementById('analyzeBtn');
     button.setAttribute('aria-busy', String(busy));
     document.getElementById('loadDataBtn').disabled = busy;
-    document.getElementById('newAnalysisBtn').disabled = busy || startingSample;
-    document.getElementById('sampleAnalysisBtn').disabled = busy || startingSample;
+    document.getElementById('newAnalysisBtn').disabled = busy;
     refreshCaptureControls();
 }
 
