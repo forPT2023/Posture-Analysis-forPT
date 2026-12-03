@@ -1,6 +1,6 @@
 {
   "name": "webapp",
-  "version": "14.0.0",
+  "version": "14.0.1",
   "description": "整体院・治療院向けの、施術前後の姿勢を比較分析するWebアプリケーションです。AI（MediaPipe Pose）を使って骨格を自動検出し、Before/Afterの変化を視覚的に表示します。",
   "scripts": {
     "test": "node --test tests/*.test.cjs",

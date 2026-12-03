@@ -1,14 +1,24 @@
 // App updates and preparation for use without a connection.
 (function () {
     const serviceWorker = navigator.serviceWorker;
-    if (!serviceWorker) return;
-
     const setup = document.getElementById('offlineSetup');
     const status = document.getElementById('offlineStatus');
     const prepare = document.getElementById('prepareOfflineBtn');
+    const preparation = document.getElementById('offlinePreparation');
+    const guide = document.getElementById('offlineTestGuide');
     const update = document.getElementById('appUpdate');
     const apply = document.getElementById('applyAppUpdate');
-    setup.hidden = false;
+    if (!setup || !status || !prepare || !preparation || !guide || !update || !apply) return;
+
+    function showUnavailable() {
+        preparation.hidden = true;
+        status.textContent = 'オフライン利用を準備できません。iPhoneはSafari、AndroidはChromeの通常タブで開いてください。';
+    }
+
+    if (!serviceWorker) {
+        showUnavailable();
+        return;
+    }
 
     function send(worker, type) {
         return new Promise((resolve, reject) => {
@@ -27,9 +37,11 @@
     }
 
     function showOfflineStatus(result) {
-        if (result.ready) status.textContent = '準備完了。保存したファイルの読み込みと写真分析ができます。';
+        preparation.hidden = result.ready;
+        guide.hidden = !result.ready;
+        if (result.ready) status.textContent = '準備完了。このブラウザでオフライン分析ができます。';
         else if (result.failed) status.textContent = '準備できませんでした。通信と端末の空き容量を確認して再試行してください。';
-        else status.textContent = 'オンラインで準備が必要です。';
+        else status.textContent = '未準備です。接続した状態で上のボタンを押してください。';
     }
 
     let reloading = false;
@@ -54,32 +66,28 @@
         });
         return serviceWorker.ready;
     }).then(registration => {
-        const refresh = async () => {
+        let busy = false;
+        const runOfflineAction = async (type, busyMessage) => {
+            if (busy) return;
+            busy = true;
+            prepare.disabled = true;
+            status.textContent = busyMessage;
             try {
-                const result = await send(registration.active, 'OFFLINE_STATUS');
-                showOfflineStatus(result);
+                showOfflineStatus(await send(registration.active, type));
             } catch (_) {
-                status.textContent = 'オフラインの準備状況を確認できませんでした。';
+                showOfflineStatus({ ready: false, failed: true });
             } finally {
+                busy = false;
                 prepare.disabled = false;
             }
         };
+        const refresh = () => runOfflineAction('OFFLINE_STATUS', '準備状況を確認しています…');
         setup.addEventListener('toggle', () => {
-            if (setup.open && prepare.disabled && !status.textContent) void refresh();
+            if (setup.open) void refresh();
         });
         if (setup.open) void refresh();
-        prepare.addEventListener('click', async () => {
-            prepare.disabled = true;
-            status.textContent = '分析モデルを保存しています…';
-            try {
-                showOfflineStatus(await send(registration.active, 'PREPARE_OFFLINE'));
-            } catch (_) {
-                showOfflineStatus({ failed: true });
-            } finally {
-                prepare.disabled = false;
-            }
-        });
-    }).catch(() => {
-        status.textContent = 'このブラウザではオフライン利用を準備できません。';
-    });
+        prepare.addEventListener('click', () =>
+            runOfflineAction('PREPARE_OFFLINE', '分析モデルを保存しています… このページを開いたままお待ちください。')
+        );
+    }).catch(showUnavailable);
 })();

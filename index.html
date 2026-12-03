@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>姿勢分析アプリ forPT</title>
-    <meta name="app-release" content="14.0.0-r2">
+    <meta name="app-release" content="14.0.1">
     
     <!-- PWAマニフェスト -->
     <link rel="manifest" href="manifest.json">
@@ -19,10 +19,10 @@
     <!-- スタイルシート -->
     <link rel="stylesheet" href="libs/fontawesome/css/fontawesome.min.css">
     <link rel="stylesheet" href="libs/fontawesome/css/solid.min.css">
-    <link rel="stylesheet" href="css/style.css?v=14.0.0-r2" integrity="sha256-jak1CiAGEN1PYtW2XgLi9zkPD/o6/v4ccc3cZEskeJg=">
-    <link rel="stylesheet" href="css/camera-guide.css?v=14.0.0-r2" integrity="sha256-7ZZLMgeUcd/xOUTVWUNQvOAV6+Wq/B9hRpgrkF/YFwk=">
-    <link rel="stylesheet" href="css/image-crop.css?v=14.0.0-r2" integrity="sha256-wepSnLAab2r0QlzzamGcBPte9Q/sMGlnnc4qw2pehVg=">
-    <link rel="stylesheet" href="css/project-report.css?v=14.0.0-r2" integrity="sha256-uAmqlonTAkuwG3xPDQKXDPp5ZUwndPx2mLq+Y0NAwxc=">
+    <link rel="stylesheet" href="css/style.css?v=14.0.1" integrity="sha256-RnpO3yzVPPdAsVtk6GAJjvIqfhAXmIQMfDBKlWPVMrs=">
+    <link rel="stylesheet" href="css/camera-guide.css?v=14.0.1" integrity="sha256-7ZZLMgeUcd/xOUTVWUNQvOAV6+Wq/B9hRpgrkF/YFwk=">
+    <link rel="stylesheet" href="css/image-crop.css?v=14.0.1" integrity="sha256-wepSnLAab2r0QlzzamGcBPte9Q/sMGlnnc4qw2pehVg=">
+    <link rel="stylesheet" href="css/project-report.css?v=14.0.1" integrity="sha256-uAmqlonTAkuwG3xPDQKXDPp5ZUwndPx2mLq+Y0NAwxc=">
 </head>
 <body>
     <div class="container">
@@ -49,15 +49,25 @@
                         <input type="file" id="loadDataInput" accept=".json,application/json" hidden>
                         <button class="btn btn-secondary" id="sampleAnalysisBtn" type="button">サンプルで試す</button>
                     </div>
-                    <p>写真はこの端末のブラウザ内で処理します。</p>
-                    <details class="offline-setup" id="offlineSetup" hidden>
-                        <summary>オフラインで使う</summary>
+                    <details class="offline-setup" id="offlineSetup">
+                        <summary>オフラインで使う・確認する</summary>
                         <div class="offline-controls">
-                            <p>接続中に分析モデルを保存します（約22 MB）。</p>
-                            <button class="btn btn-secondary" id="prepareOfflineBtn" type="button" disabled>オフライン利用を準備</button>
-                            <p id="offlineStatus" role="status"></p>
+                            <div id="offlinePreparation">
+                                <p>ネットにつながっている間に、このブラウザに分析モデルを保存します（約22 MB）。</p>
+                                <button class="btn btn-secondary" id="prepareOfflineBtn" type="button" disabled>オフライン利用を準備</button>
+                            </div>
+                            <p id="offlineStatus" role="status">準備状況を確認しています…</p>
+                            <div id="offlineTestGuide" class="offline-test-guide" hidden>
+                                <strong>通信なしで試す</strong>
+                                <ol>
+                                    <li>作業を保存してから、機内モードをオンにし、Wi-Fiもオフにします。</li>
+                                    <li>同じブラウザでこのページを再読み込みし、「サンプルで試す」を押します。</li>
+                                    <li>「分析が完了しました」と数値表が出れば確認完了です。確認後は通信を戻します。</li>
+                                </ol>
+                            </div>
                         </div>
                     </details>
+                    <p>写真はこの端末のブラウザ内で処理します。</p>
                 </section>
                 <!-- 基本情報 -->
                 <div class="card">
@@ -411,6 +421,8 @@
                         <ul id="captureQualityMessages"></ul>
                     </div>
                     
+                    <section class="mobile-change-summary" id="mobileChangeSummary" aria-label="姿勢の変化" hidden></section>
+
                     <div class="preview-wrapper" id="previewWrapper">
                         <div id="previewArea">
                             <div class="preview-canvas layout-horizontal" id="previewCanvas">
@@ -521,12 +533,12 @@
     <script src="/libs/jspdf.umd.min.js"></script>
     
     <!-- メインスクリプト -->
-    <script src="js/camera-guide.js?v=14.0.0-r2" integrity="sha256-+ODj4OAJTkpKmGLh4Pih52GlnirIoOSdJJXm2WDyHYQ="></script>
-    <script src="js/landmark-editor.js?v=14.0.0-r2" integrity="sha256-L0hMhnNVvBP4o10FW7QtDXBtzP0EB3MuFdygmQLNyLk="></script>
-    <script src="js/image-crop.js?v=14.0.0-r2" integrity="sha256-hhhFM6tA+Z1+HD1bEYuuWk+UEkBH0MsJBEeaaw2yPXE="></script>
-    <script src="js/main.js?v=14.0.0-r2" integrity="sha256-tzZgdNTmBmkScqBKwiGC9yoEHizYPo0ZcdcsydCtxp8="></script>
-    <script src="js/project-report.js?v=14.0.0-r2" integrity="sha256-lFLAfW1TbxzcPLPpPR54w3suYAcERuCeN0qGdjtibYk="></script>
-    <script src="js/offline.js?v=14.0.0-r2" integrity="sha256-yGHBm2G2M86ZxrHDtHPl8JJ7/zcexwBWVM8a6fmmWjQ="></script>
+    <script src="js/camera-guide.js?v=14.0.1" integrity="sha256-+ODj4OAJTkpKmGLh4Pih52GlnirIoOSdJJXm2WDyHYQ="></script>
+    <script src="js/landmark-editor.js?v=14.0.1" integrity="sha256-L0hMhnNVvBP4o10FW7QtDXBtzP0EB3MuFdygmQLNyLk="></script>
+    <script src="js/image-crop.js?v=14.0.1" integrity="sha256-hhhFM6tA+Z1+HD1bEYuuWk+UEkBH0MsJBEeaaw2yPXE="></script>
+    <script src="js/main.js?v=14.0.1" integrity="sha256-AXmzpc9OiHWDHOW2bgw4viLNEZUlMTvCbNPraoK9lAk="></script>
+    <script src="js/project-report.js?v=14.0.1" integrity="sha256-lFLAfW1TbxzcPLPpPR54w3suYAcERuCeN0qGdjtibYk="></script>
+    <script src="js/offline.js?v=14.0.1" integrity="sha256-sQXbmeQLKJTvbb0OWQQGkXEKFWMecXn0IgF5JDq8KEc="></script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             if (document.documentElement.dataset.appReady === 'true') return;
